@@ -17,6 +17,16 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Tailwind CSS v4 runs as a Turbopack loader (there is no postcss.config).
+  // Without this rule @theme/@utility/@apply are left unprocessed and the site is unstyled.
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

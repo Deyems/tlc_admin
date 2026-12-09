@@ -1,6 +1,6 @@
 # TLC 2026 — Admin dashboard
 
-Private dashboard for the TLC team: analytics on registrations, a searchable list of everyone who registered, each person's full answers, and CSV export. It reads the same PostgreSQL database as the registration site in `../registration`.
+Private dashboard for the TLC team: analytics on registrations, a searchable list of everyone who registered, each person's full answers, and CSV export. This repository is **`tlc_admin`**. It reads the same PostgreSQL database as the registration site, a separate repository, [`tlc_user`](https://github.com/Deyems/tlc_user).
 
 - Framework: Next.js 16 (App Router), React 19, Tailwind CSS 4 (light and dark themes follow the OS setting)
 - Data: PostgreSQL via Drizzle ORM (`pg` driver)
@@ -31,15 +31,23 @@ The charts are written by hand (SVG and HTML, no chart library) to a fixed spec:
 
 ### Authentication & access control
 
-- **Accounts** come from the `ADMIN_USERS` environment variable (`email:password` pairs, comma-separated). Comparisons are constant-time and every account is checked, so response time doesn't reveal which emails exist. Failed attempts wait 600ms.
+- **Accounts** come from the `ADMIN_USERS` environment variable: comma-separated `email:secret` entries, where the secret is an **scrypt hash** (`scrypt:<salt>:<hash>`) from `npm run hash-password`. Plain-text passwords are accepted only for local development; **on Vercel they are rejected**. Every account is checked with constant-time comparisons, so response time doesn't reveal which emails exist.
+- **Brute-force protection on sign-in**:
+  - Vercel BotID on the login server action.
+  - Rate limits of 10 attempts per 15 minutes per network **and** per account, using the same Postgres `rate_limits` table as the registration site.
+  - A 400ms delay on each failure.
+  - Inputs capped at 200 characters.
+- **Open-redirect safe**: the `next` parameter after sign-in only accepts same-site paths (`//host` and `/\host` are rejected).
+- Sign-ins and deletions are logged as `[audit] …` lines (Vercel → project → Logs).
 - **Session**: an `httpOnly`, `SameSite=Lax` cookie (`Secure` in production) holding a JWT signed with `SESSION_SECRET`, valid for 8 hours. Sign out deletes it.
 - **Two layers of checks**:
   1. `src/proxy.ts` (Next 16's name for middleware) redirects anyone without a valid session to `/login?next=…`, and signed-in users away from `/login`.
   2. Every page, server action and the CSV route call `requireAdmin()` / `getAdmin()` themselves; the proxy is only an optimistic first gate.
 - Server actions get Next.js's built-in Origin/Host check against cross-site requests.
-- The site sends `robots: noindex, nofollow`.
+- Every page is rendered per request (nothing is cached at the CDN).
+- **Headers** (`next.config.ts`): HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, a CSP blocking framing, `<base>` and plugins, and `X-Robots-Tag: noindex, nofollow` (plus the `robots` meta tag).
 
-Tested over HTTP: signed-out requests to `/` and `/registrations/export` → redirect to login; wrong password → error shown, no cookie; correct password → 303 to `/` with cookie; dashboard, search, detail and CSV all return the expected data. The filtered dashboard count was checked against a direct SQL query.
+Tested over HTTP: hashed-password sign-in; 12 wrong attempts from one network → the 11th and 12th are refused, and even the correct password is refused until the window passes; `next=/\evil.com` and `next=//evil.com` → `/`; all headers present. Earlier tests: signed-out requests to `/` and `/registrations/export` → redirect to login; wrong password → error shown, no cookie; correct password → 303 to `/` with cookie; dashboard, search, detail and CSV all return the expected data. The filtered dashboard count was checked against a direct SQL query.
 
 ---
 
@@ -48,6 +56,7 @@ Tested over HTTP: signed-out requests to `/` and `/registrations/export` → red
 ```
 src/
   proxy.ts                         optimistic auth redirect
+  instrumentation-client.ts        Vercel BotID client setup (protects POST /login)
   app/
     layout.tsx, globals.css        fonts, light/dark tokens, .field / .card utilities
     login/                         page, client form (useActionState), login/logout actions
@@ -66,11 +75,15 @@ src/
     time-series.tsx                daily line chart (client component)
     filter-form.tsx                GET filter form (next/form) that submits on select change
   db/
-    schema.ts                      COPY of ../registration/src/db/schema.ts
-    index.ts                       pg Pool + Drizzle client
+    schema.ts                      COPY of tlc_user's src/db/schema.ts
+    index.ts                       pg Pool + Drizzle client (serverless-tuned)
+scripts/hash-password.mjs          prints an scrypt hash for ADMIN_USERS
+next.config.ts                     security headers
+vercel.json                        pins functions to London (lhr1)
   lib/
     session.ts                     sign/verify session JWT
-    auth.ts                        requireAdmin, credentials, cookie handling
+    auth.ts                        requireAdmin, scrypt credential check, cookie handling
+    protection.ts                  client IP, Postgres rate limiter, BotID check (copy of registration's)
     queries.ts                     dashboard aggregates, list/search/export, delete
 ```
 
@@ -90,14 +103,21 @@ The table must already exist; create it from the registration folder with `npm r
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | Same database as the registration site |
-| `ADMIN_USERS` | yes | `email:password` pairs, comma-separated |
+| `DATABASE_URL` | yes | Same database as the registration site. On Vercel use the **pooled** connection string. |
+| `ADMIN_USERS` | yes | `email:scrypt:<salt>:<hash>` entries, comma-separated. Create each hash with `npm run hash-password` (prompts for the password and doesn't echo it). |
 | `SESSION_SECRET` | yes | ≥ 32 random characters (`openssl rand -base64 48`). Changing it signs everyone out. |
 
 ### Schema
 
-`src/db/schema.ts` is a copy. Change `../registration/src/db/schema.ts` first, copy it here, then run `npm run db:push` from the registration folder.
+`src/db/schema.ts` is a copy. The registration repo (`tlc_user`) owns the schema and its migrations: change it there first, apply it to the database from there, then copy the file here. The steps are in [DEPLOYMENT.md](DEPLOYMENT.md#schema-changes-the-one-thing-two-repos-make-manual).
+
+## Deploying
+
+See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same pooled `DATABASE_URL` as the registration site, hashed `ADMIN_USERS` and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
 
 ## Notes for Next.js 16.5
+
+**Tailwind is wired in through `next.config.ts`.** The `turbopack.rules` entry that runs `*.css` through `@tailwindcss/turbopack` must stay; there is no `postcss.config`. Without it the build still succeeds but warns `Unknown at rule: @theme` / `@utility`, and the site ships unstyled.
+
 
 Request-time data (cookies, `searchParams`, `usePathname()`) must be read inside `<Suspense>`. Here the `loading.tsx` files provide that boundary for pages, and the nav links are wrapped explicitly.
