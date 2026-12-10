@@ -126,7 +126,7 @@ vercel.json                        pins functions to London (lhr1)
 ## Running locally
 
 ```bash
-cp .env.example .env.local     # DATABASE_URL=file:../tlc.db, ADMIN_USERS, SESSION_SECRET
+cp .env.example .env.local     # TURSO_DATABASE_URL=file:../tlc.db, ADMIN_USERS, SESSION_SECRET
 npm install
 npm run dev                    # http://localhost:3001
 ```
@@ -139,8 +139,8 @@ To try the scanner on a phone during development, the camera needs HTTPS: deploy
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | The shared database: `file:../tlc.db` locally, the Turso `libsql://…` URL in production (same as the other two projects). |
-| `DATABASE_AUTH_TOKEN` | with Turso | Turso token. |
+| `TURSO_DATABASE_URL` | yes | The shared database: `file:../tlc.db` locally, the Turso `libsql://…` URL in production (same as the other two projects). |
+| `TURSO_AUTH_TOKEN` | with Turso | Turso token. |
 | `ADMIN_USERS` | yes | `email:scrypt:<salt>:<hash>` entries, comma-separated. Create each hash with `npm run hash-password` (prompts for the password and doesn't echo it). |
 | `SESSION_SECRET` | yes | ≥ 32 random characters (`openssl rand -base64 48`). Changing it signs everyone out. |
 | `SCANNER_USERS` | no | Outreach-day volunteer accounts, same `email:scrypt:…` format; they can only use `/accredit`. |
@@ -151,7 +151,7 @@ To try the scanner on a phone during development, the camera needs HTTPS: deploy
 
 ## Deploying
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same Turso `DATABASE_URL` and `DATABASE_AUTH_TOKEN` as the other two projects, hashed `ADMIN_USERS` (and `SCANNER_USERS` for outreach day) and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
+See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same Turso `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` as the other two projects, hashed `ADMIN_USERS` (and `SCANNER_USERS` for outreach day) and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
 
 ## Notes for Next.js 16.5
 

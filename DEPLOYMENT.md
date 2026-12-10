@@ -38,14 +38,14 @@ Install the [Turso CLI](https://docs.turso.tech/cli/installation), or use the da
 turso auth signup                      # or: turso auth login
 turso db locations                     # pick a European location close to London
 turso db create tlc --location <code>
-turso db show tlc --url                # → DATABASE_URL       (libsql://tlc-<you>.turso.io)
-turso db tokens create tlc             # → DATABASE_AUTH_TOKEN
+turso db show tlc --url                # → TURSO_DATABASE_URL       (libsql://tlc-<you>.turso.io)
+turso db tokens create tlc             # → TURSO_AUTH_TOKEN
 ```
 
 Create the tables. Each owner repo creates its own table, and keeps its own migration history (`__drizzle_migrations_registration` / `__drizzle_migrations_orientation`), so the order doesn't matter:
 
 ```bash
-export DATABASE_URL="libsql://tlc-<you>.turso.io" DATABASE_AUTH_TOKEN="…"
+export TURSO_DATABASE_URL="libsql://tlc-<you>.turso.io" TURSO_AUTH_TOKEN="…"
 (cd registration && npm run db:migrate)
 (cd orientation && npm run db:migrate)
 ```
@@ -58,7 +58,7 @@ export DATABASE_URL="libsql://tlc-<you>.turso.io" DATABASE_AUTH_TOKEN="…"
 
 ```bash
 cd registration
-DATABASE_URL="libsql://…" DATABASE_AUTH_TOKEN="…" npm run db:import-postgres -- "postgres://…neon…"
+TURSO_DATABASE_URL="libsql://…" TURSO_AUTH_TOKEN="…" npm run db:import-postgres -- "postgres://…neon…"
 ```
 
 ### 3. Create the three Vercel projects
@@ -67,7 +67,7 @@ Vercel → Add New → Project → import each repository. Leave Root Directory 
 
 | | `tlc_user` | `tlc_orientation` | `tlc_admin` |
 |---|---|---|---|
-| Required env vars | `DATABASE_URL` · `DATABASE_AUTH_TOKEN` | `DATABASE_URL` · `DATABASE_AUTH_TOKEN` | `DATABASE_URL` · `DATABASE_AUTH_TOKEN` · `ADMIN_USERS` · `SESSION_SECRET` |
+| Required env vars | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` · `ADMIN_USERS` · `SESSION_SECRET` |
 | Optional | `REGISTRATION_CLOSES_AT` | `ATTENDANCE_CODE` | `SCANNER_USERS` |
 
 The database URL and token are **the same in all three projects**. For least privilege you can create a separate token per project (`turso db tokens create tlc` again) and revoke one without affecting the others.
@@ -170,7 +170,7 @@ When a schema changes:
 # in the owner repo (registration/ or orientation/)
 #   edit src/db/schema.ts
 npm run db:generate                                              # new SQL file in drizzle/
-DATABASE_URL="libsql://…" DATABASE_AUTH_TOKEN="…" npm run db:migrate
+TURSO_DATABASE_URL="libsql://…" TURSO_AUTH_TOKEN="…" npm run db:migrate
 git commit -am "schema: …" && git push
 
 # copy the file into admin/ (tlc_admin), keeping admin's "COPY of …" header comment

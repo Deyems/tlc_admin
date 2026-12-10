@@ -9,14 +9,14 @@ const globalForDb = globalThis as unknown as { libsql?: Client };
 /**
  * The one SQLite database shared with the registration and orientation apps:
  *  - locally a file next to the app folders ("file:../tlc.db"),
- *  - in production a Turso database ("libsql://…" + DATABASE_AUTH_TOKEN).
+ *  - in production a Turso database ("libsql://…" + TURSO_AUTH_TOKEN).
  * Tables: `registrations` (schema.ts) and `participants` (orientation-schema.ts),
  * plus the shared `rate_limits` (rate-limits.ts).
  */
 function makeClient(): Client {
-  const url = process.env.DATABASE_URL;
-  if (!url && process.env.VERCEL === "1") throw new Error("DATABASE_URL is not set (the Turso database URL)");
-  return createClient({ url: url ?? "file:../tlc.db", authToken: process.env.DATABASE_AUTH_TOKEN });
+  const url = process.env.TURSO_DATABASE_URL;
+  if (!url && process.env.VERCEL === "1") throw new Error("TURSO_DATABASE_URL is not set (the Turso database URL)");
+  return createClient({ url: url ?? "file:../tlc.db", authToken: process.env.TURSO_AUTH_TOKEN });
 }
 
 const client = globalForDb.libsql ?? makeClient();
