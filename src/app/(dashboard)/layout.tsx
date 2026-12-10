@@ -1,6 +1,7 @@
 import { LogOut, TreePine } from "lucide-react";
 import { logout } from "../login/actions";
 import { Suspense } from "react";
+import { getSession } from "@/lib/auth";
 import { NavLinks, NavLinksFallback } from "./nav-links";
 
 export default function DashboardLayout({ children }: LayoutProps<"/">) {
@@ -13,11 +14,13 @@ export default function DashboardLayout({ children }: LayoutProps<"/">) {
           </span>
           <div className="leading-tight">
             <p className="text-sm font-semibold">TLC 2026</p>
-            <p className="text-xs text-muted">Admin</p>
+            <Suspense fallback={<p className="text-xs text-muted">Admin</p>}>
+              <RoleLabel />
+            </Suspense>
           </div>
         </div>
         <Suspense fallback={<NavLinksFallback />}>
-          <NavLinks />
+          <Nav />
         </Suspense>
         <form action={logout} className="lg:mt-auto">
           <button
@@ -32,4 +35,15 @@ export default function DashboardLayout({ children }: LayoutProps<"/">) {
       <div className="min-w-0">{children}</div>
     </div>
   );
+}
+
+/** Links for the signed-in role (scanners only see Accreditation). */
+async function Nav() {
+  const session = await getSession();
+  return session ? <NavLinks role={session.role} /> : <NavLinksFallback />;
+}
+
+async function RoleLabel() {
+  const session = await getSession();
+  return <p className="text-xs text-muted">{session?.role === "scanner" ? "Accreditation" : "Admin"}</p>;
 }

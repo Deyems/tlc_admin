@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { checkCredentials, endSession, startSession } from "@/lib/auth";
+import { homeFor, scannerMayOpen } from "@/lib/session";
 import { clientIp, isBot, rateLimit } from "@/lib/protection";
 
 export type LoginState = { error?: string; email?: string };
@@ -36,13 +37,16 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
     return { error: "Too many sign-in attempts. Wait 15 minutes and try again.", email };
   }
 
-  if (!(await checkCredentials(email, password))) {
+  const role = await checkCredentials(email, password);
+  if (!role) {
     await new Promise((r) => setTimeout(r, 400)); // slow down guessing
     return { error: "Incorrect email or password.", email };
   }
-  await startSession(email);
-  console.info(`[audit] admin sign-in ${email.trim().toLowerCase()}`);
-  redirect(safeNext(formData.get("next")));
+  await startSession(email, role);
+  console.info(`[audit] ${role} sign-in ${email.trim().toLowerCase()}`);
+  const next = safeNext(formData.get("next"));
+  // Scanners may only be sent back to the Accreditation page.
+  redirect(role === "admin" || scannerMayOpen(next.split("?")[0]) ? next : homeFor(role));
 }
 
 export async function logout() {

@@ -1,28 +1,31 @@
 "use client";
 
-import { LayoutDashboard, Table2 } from "lucide-react";
+import { LayoutDashboard, ScanLine, Table2, UserCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { Role } from "@/lib/session";
 
 const LINKS = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/registrations", label: "Registrations", icon: Table2 },
+  { href: "/", label: "Overview", icon: LayoutDashboard, roles: ["admin"] },
+  { href: "/registrations", label: "Registrations", icon: Table2, roles: ["admin"] },
+  { href: "/orientation", label: "Orientation", icon: UserCheck, roles: ["admin"] },
+  { href: "/accredit", label: "Accreditation", icon: ScanLine, roles: ["admin", "scanner"] },
 ] as const;
 
-export function NavLinks() {
-  return <NavList pathname={usePathname()} />;
+export function NavLinks({ role }: { role: Role }) {
+  return <NavList pathname={usePathname()} role={role} />;
 }
 
-/** Same links with no active state; shown until the pathname is known. */
+/** Placeholder with the same footprint, shown until the session and pathname are known. */
 export function NavLinksFallback() {
-  return <NavList pathname={null} />;
+  return <nav className="flex gap-1 lg:mt-8 lg:flex-col" aria-hidden />;
 }
 
-function NavList({ pathname }: { pathname: string | null }) {
+function NavList({ pathname, role }: { pathname: string; role: Role }) {
   return (
     <nav className="flex gap-1 lg:mt-8 lg:flex-col">
-      {LINKS.map(({ href, label, icon: Icon }) => {
-        const active = pathname !== null && (href === "/" ? pathname === "/" : pathname.startsWith(href));
+      {LINKS.filter((l) => (l.roles as readonly Role[]).includes(role)).map(({ href, label, icon: Icon }) => {
+        const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
         return (
           <Link
             key={href}
