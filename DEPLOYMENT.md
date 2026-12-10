@@ -42,13 +42,17 @@ turso db show tlc --url                # → TURSO_DATABASE_URL       (libsql://
 turso db tokens create tlc             # → TURSO_AUTH_TOKEN
 ```
 
-Create the tables. Each owner repo creates its own table, and keeps its own migration history (`__drizzle_migrations_registration` / `__drizzle_migrations_orientation`), so the order doesn't matter:
+**The tables are created automatically on deploy.** In tlc_user and tlc_orientation, Vercel runs the `vercel-build` script instead of `build`: on a **Production** deploy it first runs `drizzle-kit migrate` against Turso (`scripts/vercel-migrate.mjs`), then `next build`. Each repo creates only its own table and keeps its own migration history (`__drizzle_migrations_registration` / `__drizzle_migrations_orientation`), so the order doesn't matter. If the variables are missing or a migration fails, the build fails and the previous deployment stays live. Preview builds skip the step. Leave **Build Command** at its default in Vercel (an override would bypass `vercel-build`). The admin owns no tables: deploy registration and orientation first.
+
+To run the migrations by hand instead (e.g. before the first deploy), from the workspace folder:
 
 ```bash
-export TURSO_DATABASE_URL="libsql://tlc-<you>.turso.io" TURSO_AUTH_TOKEN="…"
+set -a; source registration/.env; set +a   # or export TURSO_DATABASE_URL=… TURSO_AUTH_TOKEN=…
 (cd registration && npm run db:migrate)
 (cd orientation && npm run db:migrate)
 ```
+
+Close that terminal afterwards: anything run in it talks to the live database.
 
 `rate_limits` needs no migration; the apps create it on first use.
 
@@ -169,9 +173,8 @@ When a schema changes:
 ```bash
 # in the owner repo (registration/ or orientation/)
 #   edit src/db/schema.ts
-npm run db:generate                                              # new SQL file in drizzle/
-TURSO_DATABASE_URL="libsql://…" TURSO_AUTH_TOKEN="…" npm run db:migrate
-git commit -am "schema: …" && git push
+npm run db:generate                     # new SQL file in drizzle/ (commit it)
+git add -A && git commit -m "schema: …" && git push   # the production deploy applies it
 
 # copy the file into admin/ (tlc_admin), keeping admin's "COPY of …" header comment
 cd ../admin && git commit -am "schema: sync" && git push
