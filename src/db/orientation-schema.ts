@@ -1,8 +1,8 @@
 /**
  * COPY of orientation/src/db/schema.ts (the source of truth, owned by the tlc_orientation repo).
- * Keep the two files identical when the orientation schema changes.
+ * Keep the two files identical apart from this header.
  */
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const participants = sqliteTable(
   "participants",
@@ -28,18 +28,6 @@ export const participants = sqliteTable(
     accreditedBy: text("accredited_by"),
   },
   (t) => [index("participants_created_at_idx").on(t.createdAt), index("participants_unit_idx").on(t.unit)],
-);
-
-/** Fixed-window counters for rate limiting (shared by all serverless instances). */
-export const rateLimits = sqliteTable(
-  "rate_limits",
-  {
-    key: text("key").notNull(),
-    /** Unix seconds at the start of the window. */
-    windowStart: integer("window_start").notNull(),
-    count: integer("count").notNull().default(0),
-  },
-  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index("rate_limits_window_idx").on(t.windowStart)],
 );
 
 export type Participant = typeof participants.$inferSelect;

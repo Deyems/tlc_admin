@@ -1,12 +1,14 @@
 # TLC 2026 — Admin dashboard
 
-Private dashboard for the TLC team: analytics on registrations, a searchable list of everyone who registered, each person's full answers, and CSV export; plus **orientation attendance** records and the **outreach-day accreditation scanner**. This repository is **`tlc_admin`**. It reads two databases owned by separate repositories:
+Private dashboard for the TLC team: analytics on registrations, a searchable list of everyone who registered, each person's full answers, and CSV export; plus **orientation attendance** records and the **outreach-day accreditation scanner**. This repository is **`tlc_admin`**. It reads and writes the **one SQLite (Turso) database** shared with two other repositories, each owning its own table:
 
-- the PostgreSQL database of the registration site, [`tlc_user`](https://github.com/Deyems/tlc_user);
-- the SQLite (Turso) database of the orientation site, [`tlc_orientation`](https://github.com/Deyems/tlc_orientation).
+- `registrations`, owned by the registration site, [`tlc_user`](https://github.com/Deyems/tlc_user);
+- `participants`, owned by the orientation site, [`tlc_orientation`](https://github.com/Deyems/tlc_orientation).
+
+What each app does, the user flows and a test checklist are in [PRODUCT.md](PRODUCT.md).
 
 - Framework: Next.js 16 (App Router), React 19, Tailwind CSS 4 (light and dark themes follow the OS setting)
-- Data: PostgreSQL via Drizzle ORM (`pg` driver) + SQLite/Turso via Drizzle ORM (`@libsql/client`)
+- Data: SQLite via Drizzle ORM and `@libsql/client`: `../tlc.db` locally, Turso in production
 - QR scanning: the browser's `BarcodeDetector` where available (Chrome/Android), otherwise `jsqr` (iPhone Safari)
 - Auth: signed session cookie (JWT, HS256, via `jose`)
 - Runs on port **3001** in development
@@ -46,7 +48,7 @@ The charts are written by hand (SVG and HTML, no chart library) to a fixed spec:
   Plain-text passwords are accepted only for local development; **on Vercel they are rejected**. Every account is checked with constant-time comparisons, so response time doesn't reveal which emails exist.
 - **Brute-force protection on sign-in**:
   - Vercel BotID on the login server action.
-  - Rate limits of 10 attempts per 15 minutes per network **and** per account, using the same Postgres `rate_limits` table as the registration site.
+  - Rate limits of 10 attempts per 15 minutes per network **and** per account, using the `rate_limits` table shared with the other two apps.
   - A 400ms delay on each failure.
   - Inputs capped at 200 characters.
 - **Open-redirect safe**: the `next` parameter after sign-in only accepts same-site paths (`//host` and `/\host` are rejected).
@@ -62,6 +64,13 @@ The charts are written by hand (SVG and HTML, no chart library) to a fixed spec:
 Orientation & accreditation tested in Chrome with a fake camera feed showing a real pass QR: scanning accredits through both decoders (`BarcodeDetector` and the `jsqr` fallback); holding the QR in view doesn't double-count; manual codes typed as `tlco4wtpqnh` resolve; repeats show "Already accredited" with time and admin; unknown codes show "Pass not found"; search, undo and the counter work. A scanner account lands on `/accredit`, has only that link, and is redirected there from `/`, `/registrations`, `/orientation` and the CSV routes.
 
 Tested over HTTP: hashed-password sign-in; 12 wrong attempts from one network → the 11th and 12th are refused, and even the correct password is refused until the window passes; `next=/\evil.com` and `next=//evil.com` → `/`; all headers present. Earlier tests: signed-out requests to `/` and `/registrations/export` → redirect to login; wrong password → error shown, no cookie; correct password → 303 to `/` with cookie; dashboard, search, detail and CSV all return the expected data. The filtered dashboard count was checked against a direct SQL query.
+
+After the move to the shared SQLite database, rechecked against direct SQL:
+- overall and per-centre tiles (registrations, outreach, vehicles, counsellors, follow-up, pledges) all match;
+- pledge totals per currency match;
+- search combined with a filter matches, and a literal `50%` is escaped and matches nothing;
+- the per-centre CSV row count matches;
+- an orientation attendee whose email also registered shows that registration.
 
 ---
 
@@ -99,16 +108,15 @@ src/
     filter-form.tsx                GET filter form (next/form) that submits on select change
   db/
     schema.ts                      COPY of tlc_user's src/db/schema.ts
-    index.ts                       pg Pool + Drizzle client (serverless-tuned)
+    index.ts                       libSQL client + Drizzle for the shared database (both schemas)
     orientation-schema.ts          COPY of tlc_orientation's src/db/schema.ts
-    orientation.ts                 libSQL/Turso client for the orientation database
 scripts/hash-password.mjs          prints an scrypt hash for ADMIN_USERS
 next.config.ts                     security headers
 vercel.json                        pins functions to London (lhr1)
   lib/
     session.ts                     sign/verify session JWT; roles (admin / scanner)
     auth.ts                        requireAdmin, requireStaff, scrypt credential check, cookie handling
-    protection.ts                  client IP, Postgres rate limiter, BotID check (copy of registration's)
+    protection.ts                  client IP, rate limiter, BotID check (identical in all three repos)
     queries.ts                     dashboard aggregates, list/search/export, delete
     orientation-queries.ts         orientation stats, list/search/export, atomic accreditation
 ```
@@ -118,12 +126,12 @@ vercel.json                        pins functions to London (lhr1)
 ## Running locally
 
 ```bash
-cp .env.example .env.local     # DATABASE_URL, ORIENTATION_DATABASE_URL, ADMIN_USERS, SESSION_SECRET
+cp .env.example .env.local     # DATABASE_URL=file:../tlc.db, ADMIN_USERS, SESSION_SECRET
 npm install
 npm run dev                    # http://localhost:3001
 ```
 
-The tables must already exist: run `npm run db:push` in `registration/` (PostgreSQL) and in `orientation/` (creates `orientation/local.db`). With the folders side by side, `ORIENTATION_DATABASE_URL=file:../orientation/local.db` points the admin at the orientation app's local SQLite file.
+The tables must already exist: run `npm run db:push` in `registration/` (creates `registrations`) and in `orientation/` (creates `participants`). Both write to the same `../tlc.db` file the admin reads.
 
 To try the scanner on a phone during development, the camera needs HTTPS: deploy a preview, or run `npx next dev -p 3001 --experimental-https` and open the Network URL.
 
@@ -131,11 +139,10 @@ To try the scanner on a phone during development, the camera needs HTTPS: deploy
 
 | Name | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | Same database as the registration site. On Vercel use the **pooled** connection string. |
+| `DATABASE_URL` | yes | The shared database: `file:../tlc.db` locally, the Turso `libsql://…` URL in production (same as the other two projects). |
+| `DATABASE_AUTH_TOKEN` | with Turso | Turso token. |
 | `ADMIN_USERS` | yes | `email:scrypt:<salt>:<hash>` entries, comma-separated. Create each hash with `npm run hash-password` (prompts for the password and doesn't echo it). |
 | `SESSION_SECRET` | yes | ≥ 32 random characters (`openssl rand -base64 48`). Changing it signs everyone out. |
-| `ORIENTATION_DATABASE_URL` | yes on Vercel | The orientation database: `libsql://…turso.io` in production. Locally defaults to `file:../orientation/local.db`. |
-| `ORIENTATION_DATABASE_AUTH_TOKEN` | with Turso | Turso token (`turso db tokens create tlc-orientation`). |
 | `SCANNER_USERS` | no | Outreach-day volunteer accounts, same `email:scrypt:…` format; they can only use `/accredit`. |
 
 ### Schema
@@ -144,7 +151,7 @@ To try the scanner on a phone during development, the camera needs HTTPS: deploy
 
 ## Deploying
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same pooled `DATABASE_URL` as the registration site, the orientation site's Turso URL and token as `ORIENTATION_DATABASE_URL` / `ORIENTATION_DATABASE_AUTH_TOKEN`, hashed `ADMIN_USERS` (and `SCANNER_USERS` for outreach day) and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
+See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same Turso `DATABASE_URL` and `DATABASE_AUTH_TOKEN` as the other two projects, hashed `ADMIN_USERS` (and `SCANNER_USERS` for outreach day) and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
 
 ## Notes for Next.js 16.5
 

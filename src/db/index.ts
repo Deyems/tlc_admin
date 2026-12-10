@@ -1,29 +1,26 @@
 import "server-only";
-import { attachDatabasePool } from "@vercel/functions";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { createClient, type Client } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import * as orientationSchema from "./orientation-schema";
 import * as schema from "./schema";
 
-const globalForDb = globalThis as unknown as { pgPool?: Pool };
+const globalForDb = globalThis as unknown as { libsql?: Client };
 
-// Serverless-friendly pool: few connections per function instance, idle ones
-// closed quickly. In production use your provider's *pooled* connection string
-// (e.g. Neon's "-pooler" host) so many instances can share a small server pool.
-const pool =
-  globalForDb.pgPool ??
-  new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 5,
-    idleTimeoutMillis: 5_000,
-    connectionTimeoutMillis: 10_000,
-  });
-
-if (!globalForDb.pgPool) {
-  globalForDb.pgPool = pool;
-  // On Vercel (Fluid compute) keeps the instance alive just long enough to
-  // release idle connections before it is suspended. No-op elsewhere.
-  attachDatabasePool(pool);
+/**
+ * The one SQLite database shared with the registration and orientation apps:
+ *  - locally a file next to the app folders ("file:../tlc.db"),
+ *  - in production a Turso database ("libsql://…" + DATABASE_AUTH_TOKEN).
+ * Tables: `registrations` (schema.ts) and `participants` (orientation-schema.ts),
+ * plus the shared `rate_limits` (rate-limits.ts).
+ */
+function makeClient(): Client {
+  const url = process.env.DATABASE_URL;
+  if (!url && process.env.VERCEL === "1") throw new Error("DATABASE_URL is not set (the Turso database URL)");
+  return createClient({ url: url ?? "file:../tlc.db", authToken: process.env.DATABASE_AUTH_TOKEN });
 }
 
-export const db = drizzle(pool, { schema });
-export { schema };
+const client = globalForDb.libsql ?? makeClient();
+if (!globalForDb.libsql) globalForDb.libsql = client;
+
+export const db = drizzle(client, { schema: { ...schema, ...orientationSchema } });
+export { orientationSchema, schema };

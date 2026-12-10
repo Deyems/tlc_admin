@@ -1,6 +1,6 @@
 import "server-only";
-import { and, count, desc, eq, gte, ilike, lt, or, sql, type SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { and, count, desc, eq, gte, lt, or, sql, type SQL } from "drizzle-orm";
+import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { db, schema } from "@/db";
 
 const r = schema.registrations;
@@ -28,7 +28,7 @@ function scopeConditions(f: { center?: string; country?: string }): SQL[] {
   return c;
 }
 
-async function groupCount(column: AnyPgColumn, where: SQL | undefined, limit?: number) {
+async function groupCount(column: AnySQLiteColumn, where: SQL | undefined, limit?: number) {
   const q = db
     .select({ label: column, value: count() })
     .from(r)
@@ -45,21 +45,22 @@ export async function getDashboard(f: DashboardFilters) {
   const since = days ? lagosDayStart(days - 1) : null;
   const where = and(...scope, since ? gte(r.createdAt, since) : undefined);
 
-  const flag = (col: AnyPgColumn) => sql<number>`count(*) filter (where ${col})::int`;
+  // Booleans are 0/1 integers in SQLite, so a sum counts the true ones.
+  const flag = (col: AnySQLiteColumn) => sql<number>`coalesce(sum(${col}), 0)`;
 
   const [totalsRow, previousRow, weekRow, firstRow] = await Promise.all([
     db
       .select({
-        total: sql<number>`count(*)::int`,
+        total: sql<number>`count(*)`,
         participating: flag(r.willParticipate),
         vehicles: flag(r.vehicleAvailable),
         counsellors: flag(r.counsellor),
         followUp: flag(r.followUp),
         moreInfo: flag(r.moreInfoTkp),
         financial: flag(r.financialSupport),
-        bornAgain: sql<number>`count(*) filter (where ${r.bornAgain} = 'Yes')::int`,
-        centers: sql<number>`count(distinct ${r.center})::int`,
-        countries: sql<number>`count(distinct ${r.country})::int`,
+        bornAgain: sql<number>`coalesce(sum(${r.bornAgain} = 'Yes'), 0)`,
+        centers: sql<number>`count(distinct ${r.center})`,
+        countries: sql<number>`count(distinct ${r.country})`,
       })
       .from(r)
       .where(where),
@@ -70,10 +71,11 @@ export async function getDashboard(f: DashboardFilters) {
           .where(and(...scope, gte(r.createdAt, lagosDayStart(days * 2 - 1)), lt(r.createdAt, since!)))
       : Promise.resolve(null),
     db.select({ n: count() }).from(r).where(and(...scope, gte(r.createdAt, lagosDayStart(6)))),
-    db.select({ first: sql<string | null>`min(${r.createdAt})` }).from(r).where(and(...scope)),
+    db.select({ first: sql<number | null>`min(${r.createdAt})` }).from(r).where(and(...scope)),
   ]);
 
-  const dayExpr = sql<string>`to_char(${r.createdAt} at time zone ${sql.raw(`'${TZ}'`)}, 'YYYY-MM-DD')`;
+  // created_at is milliseconds since the epoch; Lagos is UTC+1 all year (no DST).
+  const dayExpr = sql<string>`strftime('%Y-%m-%d', ${r.createdAt} / 1000, 'unixepoch', '+1 hour')`;
   const [dailyRows, centers, countries, ages, genders, packages, bornAgain, pledges] = await Promise.all([
     db.select({ day: dayExpr, n: count() }).from(r).where(where).groupBy(dayExpr).orderBy(dayExpr),
     groupCount(r.center, where, 12),
@@ -85,7 +87,7 @@ export async function getDashboard(f: DashboardFilters) {
     db
       .select({
         currency: r.supportCurrency,
-        total: sql<string>`coalesce(sum(${r.supportAmount}), 0)::text`,
+        total: sql<number>`coalesce(sum(${r.supportAmount}), 0)`,
         pledges: count(),
       })
       .from(r)
@@ -162,8 +164,10 @@ function listWhere(f: ListFilters) {
   }
   const q = f.q?.trim();
   if (q) {
+    // SQLite LIKE is case-insensitive for ASCII; %, _ and \ are escaped (ESCAPE '\').
     const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    c.push(or(ilike(r.fullName, like), ilike(r.email, like), ilike(r.phone, like), ilike(r.reference, like))!);
+    const has = (col: AnySQLiteColumn) => sql`${col} like ${like} escape '\\'`;
+    c.push(or(has(r.fullName), has(r.email), has(r.phone), has(r.reference))!);
   }
   return c.length ? and(...c) : undefined;
 }

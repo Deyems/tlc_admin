@@ -1,6 +1,6 @@
 import "server-only";
 import { and, count, desc, eq, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
-import { odb, orientationSchema } from "@/db/orientation";
+import { db as odb, orientationSchema } from "@/db";
 
 const p = orientationSchema.participants;
 export type Participant = orientationSchema.Participant;
