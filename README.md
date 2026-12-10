@@ -1,9 +1,13 @@
 # TLC 2026 — Admin dashboard
 
-Private dashboard for the TLC team: analytics on registrations, a searchable list of everyone who registered, each person's full answers, and CSV export. This repository is **`tlc_admin`**. It reads the same PostgreSQL database as the registration site, a separate repository, [`tlc_user`](https://github.com/Deyems/tlc_user).
+Private dashboard for the TLC team: analytics on registrations, a searchable list of everyone who registered, each person's full answers, and CSV export; plus **orientation attendance** records and the **outreach-day accreditation scanner**. This repository is **`tlc_admin`**. It reads two databases owned by separate repositories:
+
+- the PostgreSQL database of the registration site, [`tlc_user`](https://github.com/Deyems/tlc_user);
+- the SQLite (Turso) database of the orientation site, [`tlc_orientation`](https://github.com/Deyems/tlc_orientation).
 
 - Framework: Next.js 16 (App Router), React 19, Tailwind CSS 4 (light and dark themes follow the OS setting)
-- Data: PostgreSQL via Drizzle ORM (`pg` driver)
+- Data: PostgreSQL via Drizzle ORM (`pg` driver) + SQLite/Turso via Drizzle ORM (`@libsql/client`)
+- QR scanning: the browser's `BarcodeDetector` where available (Chrome/Android), otherwise `jsqr` (iPhone Safari)
 - Auth: signed session cookie (JWT, HS256, via `jose`)
 - Runs on port **3001** in development
 
@@ -20,6 +24,10 @@ Private dashboard for the TLC team: analytics on registrations, a searchable lis
 | `/registrations` | Table of registrations, newest first, 25 per page: name, email and phone, centre and country, package, reference, registration time. **Search** across name, email, phone and reference. **Filters**: centre, country, package, gender, age bracket, involvement (outreach, vehicle, counsellor, follow-up, TKP info, pledge). Selects apply immediately. Each row opens the detail page. "Export filtered / all to CSV". |
 | `/registrations/[id]` | Everything one person submitted, grouped as Personal, Centre & location, Involvement (✓/✗ list + pledge amount) and Additional information. Buttons: **Email** (`mailto:`), **Call** (`tel:`), **Delete**. Delete asks for confirmation, then frees the email to register again; it is logged as `[audit] <admin> deleted registration <id>`. |
 | `/registrations/export` | Downloads a UTF-8 CSV (Excel-friendly BOM) of every column, honouring the same filters as the list. Cells starting with `= + - @` are prefixed with `'` so spreadsheet apps cannot run them as formulas. |
+| `/orientation` | Everyone who marked attendance at orientation (the "expected on outreach day" list). Tiles: attended, accredited, not yet accredited, chose a unit. Bar lists: **preferred unit**, **attendance by day**, **accreditation by hour** (outreach-day check-in flow). Table with **search** (name, email, phone digits, pass code) and filters (unit, accreditation status, orientation day), 25 per page, "Export filtered / all to CSV". |
+| `/orientation/[id]` | One attendee: contact details, unit, pass code, accreditation time and who did it. **Accredit now / Undo accreditation**, **Delete** (frees the email and voids the QR). Shows their **TLC 2026 registration** (reference, centre, package) if the same email registered, linking to it. |
+| `/orientation/export` | CSV of attendees with the same filters (same formula-injection protection). |
+| `/accredit` | **Outreach-day scanner.** Phone camera → QR → accredited in one step, with a green / amber / red result, a beep and vibration. The same pass held in view isn't counted twice; a repeat scan later shows "Already accredited at 08:42 by …". **Undo** on each success. **Enter pass code** (forgives case, missing dashes, O/0 and I/L/1) and **No QR? Search** by name, phone or email for people without their pass. Live "accredited so far" counter. Available to admins and scanner accounts. |
 
 ### Charts
 
@@ -31,21 +39,27 @@ The charts are written by hand (SVG and HTML, no chart library) to a fixed spec:
 
 ### Authentication & access control
 
-- **Accounts** come from the `ADMIN_USERS` environment variable: comma-separated `email:secret` entries, where the secret is an **scrypt hash** (`scrypt:<salt>:<hash>`) from `npm run hash-password`. Plain-text passwords are accepted only for local development; **on Vercel they are rejected**. Every account is checked with constant-time comparisons, so response time doesn't reveal which emails exist.
+- **Accounts** come from two environment variables of comma-separated `email:secret` entries, where the secret is an **scrypt hash** (`scrypt:<salt>:<hash>`) from `npm run hash-password`:
+  - `ADMIN_USERS` — full access.
+  - `SCANNER_USERS` — outreach-day volunteers. Their session has the `scanner` role and can **only** open `/accredit` (the proxy redirects everything else there; `requireAdmin()` on every other page, action and export enforces it again). The scanner screen shows name, unit and pass code only.
+
+  Plain-text passwords are accepted only for local development; **on Vercel they are rejected**. Every account is checked with constant-time comparisons, so response time doesn't reveal which emails exist.
 - **Brute-force protection on sign-in**:
   - Vercel BotID on the login server action.
   - Rate limits of 10 attempts per 15 minutes per network **and** per account, using the same Postgres `rate_limits` table as the registration site.
   - A 400ms delay on each failure.
   - Inputs capped at 200 characters.
 - **Open-redirect safe**: the `next` parameter after sign-in only accepts same-site paths (`//host` and `/\host` are rejected).
-- Sign-ins and deletions are logged as `[audit] …` lines (Vercel → project → Logs).
+- Sign-ins, deletions, accreditations and undos are logged as `[audit] …` lines (Vercel → project → Logs); each accreditation also stores who did it.
 - **Session**: an `httpOnly`, `SameSite=Lax` cookie (`Secure` in production) holding a JWT signed with `SESSION_SECRET`, valid for 8 hours. Sign out deletes it.
 - **Two layers of checks**:
   1. `src/proxy.ts` (Next 16's name for middleware) redirects anyone without a valid session to `/login?next=…`, and signed-in users away from `/login`.
-  2. Every page, server action and the CSV route call `requireAdmin()` / `getAdmin()` themselves; the proxy is only an optimistic first gate.
+  2. Every page, server action and the CSV routes call `requireAdmin()` / `getAdmin()` (or `requireStaff()` for the scanner) themselves; the proxy is only an optimistic first gate.
 - Server actions get Next.js's built-in Origin/Host check against cross-site requests.
 - Every page is rendered per request (nothing is cached at the CDN).
-- **Headers** (`next.config.ts`): HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, a CSP blocking framing, `<base>` and plugins, and `X-Robots-Tag: noindex, nofollow` (plus the `robots` meta tag).
+- **Headers** (`next.config.ts`): HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` (camera allowed for this site only, for the scanner), a CSP blocking framing, `<base>` and plugins, and `X-Robots-Tag: noindex, nofollow` (plus the `robots` meta tag).
+
+Orientation & accreditation tested in Chrome with a fake camera feed showing a real pass QR: scanning accredits through both decoders (`BarcodeDetector` and the `jsqr` fallback); holding the QR in view doesn't double-count; manual codes typed as `tlco4wtpqnh` resolve; repeats show "Already accredited" with time and admin; unknown codes show "Pass not found"; search, undo and the counter work. A scanner account lands on `/accredit`, has only that link, and is redirected there from `/`, `/registrations`, `/orientation` and the CSV routes.
 
 Tested over HTTP: hashed-password sign-in; 12 wrong attempts from one network → the 11th and 12th are refused, and even the correct password is refused until the window passes; `next=/\evil.com` and `next=//evil.com` → `/`; all headers present. Earlier tests: signed-out requests to `/` and `/registrations/export` → redirect to login; wrong password → error shown, no cookie; correct password → 303 to `/` with cookie; dashboard, search, detail and CSV all return the expected data. The filtered dashboard count was checked against a direct SQL query.
 
@@ -61,8 +75,8 @@ src/
     layout.tsx, globals.css        fonts, light/dark tokens, .field / .card utilities
     login/                         page, client form (useActionState), login/logout actions
     (dashboard)/
-      layout.tsx                   sidebar (Overview / Registrations / Sign out)
-      nav-links.tsx                active-link highlighting (inside <Suspense>)
+      layout.tsx                   sidebar; links depend on the role (inside <Suspense>)
+      nav-links.tsx                active-link highlighting
       loading.tsx                  dashboard skeleton
       page.tsx                     Overview
       registrations/
@@ -70,6 +84,15 @@ src/
         [id]/page.tsx              detail
         [id]/delete-button.tsx, [id]/actions.ts
         export/route.ts            CSV download
+      orientation/
+        page.tsx, loading.tsx      orientation stats + attendee list/filters
+        [id]/page.tsx              attendee detail + matching registration
+        [id]/participant-actions.tsx, [id]/actions.ts   accredit / undo / delete
+        export/route.ts            CSV download
+      accredit/
+        page.tsx                   outreach-day scanner (admins and scanners)
+        scanner.tsx                camera + QR decoding, result panel, manual code, search
+        actions.ts                 accredit by code / id, undo, search (requireStaff)
   components/
     charts.tsx                     Card, StatTile, BarList, SplitList
     time-series.tsx                daily line chart (client component)
@@ -77,14 +100,17 @@ src/
   db/
     schema.ts                      COPY of tlc_user's src/db/schema.ts
     index.ts                       pg Pool + Drizzle client (serverless-tuned)
+    orientation-schema.ts          COPY of tlc_orientation's src/db/schema.ts
+    orientation.ts                 libSQL/Turso client for the orientation database
 scripts/hash-password.mjs          prints an scrypt hash for ADMIN_USERS
 next.config.ts                     security headers
 vercel.json                        pins functions to London (lhr1)
   lib/
-    session.ts                     sign/verify session JWT
-    auth.ts                        requireAdmin, scrypt credential check, cookie handling
+    session.ts                     sign/verify session JWT; roles (admin / scanner)
+    auth.ts                        requireAdmin, requireStaff, scrypt credential check, cookie handling
     protection.ts                  client IP, Postgres rate limiter, BotID check (copy of registration's)
     queries.ts                     dashboard aggregates, list/search/export, delete
+    orientation-queries.ts         orientation stats, list/search/export, atomic accreditation
 ```
 
 ---
@@ -92,12 +118,14 @@ vercel.json                        pins functions to London (lhr1)
 ## Running locally
 
 ```bash
-cp .env.example .env.local     # DATABASE_URL, ADMIN_USERS, SESSION_SECRET
+cp .env.example .env.local     # DATABASE_URL, ORIENTATION_DATABASE_URL, ADMIN_USERS, SESSION_SECRET
 npm install
 npm run dev                    # http://localhost:3001
 ```
 
-The table must already exist; create it from the registration folder with `npm run db:push`.
+The tables must already exist: run `npm run db:push` in `registration/` (PostgreSQL) and in `orientation/` (creates `orientation/local.db`). With the folders side by side, `ORIENTATION_DATABASE_URL=file:../orientation/local.db` points the admin at the orientation app's local SQLite file.
+
+To try the scanner on a phone during development, the camera needs HTTPS: deploy a preview, or run `npx next dev -p 3001 --experimental-https` and open the Network URL.
 
 ### Environment variables
 
@@ -106,14 +134,17 @@ The table must already exist; create it from the registration folder with `npm r
 | `DATABASE_URL` | yes | Same database as the registration site. On Vercel use the **pooled** connection string. |
 | `ADMIN_USERS` | yes | `email:scrypt:<salt>:<hash>` entries, comma-separated. Create each hash with `npm run hash-password` (prompts for the password and doesn't echo it). |
 | `SESSION_SECRET` | yes | ≥ 32 random characters (`openssl rand -base64 48`). Changing it signs everyone out. |
+| `ORIENTATION_DATABASE_URL` | yes on Vercel | The orientation database: `libsql://…turso.io` in production. Locally defaults to `file:../orientation/local.db`. |
+| `ORIENTATION_DATABASE_AUTH_TOKEN` | with Turso | Turso token (`turso db tokens create tlc-orientation`). |
+| `SCANNER_USERS` | no | Outreach-day volunteer accounts, same `email:scrypt:…` format; they can only use `/accredit`. |
 
 ### Schema
 
-`src/db/schema.ts` is a copy. The registration repo (`tlc_user`) owns the schema and its migrations: change it there first, apply it to the database from there, then copy the file here. The steps are in [DEPLOYMENT.md](DEPLOYMENT.md#schema-changes-the-one-thing-two-repos-make-manual).
+`src/db/schema.ts` and `src/db/orientation-schema.ts` are copies. The registration repo (`tlc_user`) and the orientation repo (`tlc_orientation`) own their schemas and migrations: change them there first, apply them to the database from there, then copy the file here. The steps are in [DEPLOYMENT.md](DEPLOYMENT.md#schema-changes-the-one-thing-separate-repos-make-manual).
 
 ## Deploying
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same pooled `DATABASE_URL` as the registration site, hashed `ADMIN_USERS` and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
+See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same pooled `DATABASE_URL` as the registration site, the orientation site's Turso URL and token as `ORIENTATION_DATABASE_URL` / `ORIENTATION_DATABASE_AUTH_TOKEN`, hashed `ADMIN_USERS` (and `SCANNER_USERS` for outreach day) and a fresh `SESSION_SECRET`, and put it on a domain you don't advertise.
 
 ## Notes for Next.js 16.5
 
