@@ -15,7 +15,7 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
           </span>
           <div>
             <h1 className="font-semibold">TLC 2026 Admin</h1>
-            <p className="text-sm text-muted">Sign in to view registrations</p>
+            <p className="text-sm text-muted">Sign in to continue</p>
           </div>
         </div>
         <Suspense fallback={<LoginForm />}>
@@ -27,6 +27,6 @@ export default function LoginPage({ searchParams }: PageProps<"/login">) {
 }
 
 async function LoginFormWithNext({ searchParams }: { searchParams: PageProps<"/login">["searchParams"] }) {
-  const { next } = await searchParams;
-  return <LoginForm next={typeof next === "string" ? next : undefined} />;
+  const { next, ended } = await searchParams;
+  return <LoginForm next={typeof next === "string" ? next : undefined} ended={ended === "1"} />;
 }

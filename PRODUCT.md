@@ -139,19 +139,22 @@ Show the QR pass (image, link or screenshot) at the accreditation point. If the 
 
 | Role | Created with | Can do |
 |---|---|---|
-| **Admin** | `ADMIN_USERS` env var | Everything below |
-| **Scanner** (outreach-day volunteer) | `SCANNER_USERS` env var | **Only** the Accreditation page. Sees name, unit and pass code; never emails, phones or registration data. |
+| **Owner** | `ADMIN_USERS` env var in Vercel (hash with `npm run hash-password`) | Everything below, plus the **Team** page (add, reset, remove accounts). Keep to 1–3 trusted people. |
+| **Admin** | An owner, on the **Team** page | Everything below except Team |
+| **Scanner** (outreach-day volunteer) | An owner, on the **Team** page (or `SCANNER_USERS` env var) | **Only** the Accreditation page. Sees name, unit and pass code; never emails, phones or registration data. |
 
-There is no sign-up page. Accounts are email + password pairs set in environment variables; passwords are hashed with `npm run hash-password`.
+There is no sign-up page. Owners are set in Vercel; everyone else is added by an owner in the app, with no redeploy and no fixed limit (20+ accounts is fine). Passwords are only ever stored as scrypt hashes.
 
 ### 5.2 Sign in / sign out
 
-- Open the admin. You are sent to `/login`. Enter your email and password.
+- Open the admin. You are sent to `/login`. Enter your email and password; the **eye** button shows what you typed.
   - **Admins** land on the Overview.
   - **Scanners** land on Accreditation.
 - A wrong password shows *"Incorrect email or password."*
 - After 10 attempts in 15 minutes (per network or per account), sign-in is blocked with *"Too many sign-in attempts…"*, even if the password is right.
-- Sessions last **8 hours**. **Sign out** is at the bottom of the sidebar (top bar on phones).
+- A session lasts **4 hours** from sign-in, then you sign in again.
+- One account can be signed in on at most **7 browsers**. Signing in on an 8th signs out the oldest, which then sees *"Your session ended. Please sign in again."*
+- **Sign out** is at the bottom of the sidebar (top bar on phones).
 
 ### 5.3 Overview (`/`) — registrations analytics
 
@@ -201,11 +204,30 @@ There is no sign-up page. Accounts are email + password pairs set in environment
    - **Enter pass code**: forgiving of case, missing dashes, and O/0 or I/L/1 mix-ups.
    - **No QR? Search**: by name, phone or email, then **Accredit** on the right person.
 
-### 5.7 Every admin action at a glance
+### 5.7 Your account (`/account`) — admins and owners
+
+- **Signed-in browsers**: each browser you're signed in on ("Chrome on macOS"), when it signed in and when it ends; "This browser" marks the current one.
+  - **Sign out** a single other browser, or **Sign out all other browsers** (e.g. after using a shared computer).
+- **Password**:
+  - Team accounts change their own: current password, new (12+ characters), repeat. Your other browsers are signed out.
+  - Owners are told their password lives in `ADMIN_USERS` in Vercel.
+
+### 5.8 Team (`/team`) — owners only
+
+1. **Add an account**: name, email, role (**Admin** or **Scanner**) and a password. Type one or press **Generate** (e.g. `hT7k-Xm3p-…`); the eye button shows it.
+2. The sign-in details are shown **once** with **Copy details**. Pass them on privately; they can change the password on their Account page.
+3. The **Accounts** table lists everyone: Owner / Admin / Scanner, who added them, last sign-in, and signed-in browsers (n / 7).
+4. Per account:
+   - **Reset password**: sets a new one (shown once) and signs them out everywhere.
+   - **Sign out everywhere**: ends all their sessions (for a lost phone).
+   - **Remove**: deletes the account and signs them out at once.
+   - Accounts set in Vercel (owners, `SCANNER_USERS`) can only be signed out here; change them in Vercel.
+
+### 5.9 Every admin action at a glance
 
 | # | Action | Where | Role | Result |
 |---|---|---|---|---|
-| A1 | Sign in / out | `/login`, sidebar | both | Session for 8 h / signed out |
+| A1 | Sign in / out | `/login`, sidebar | all | Session for 4 h (max 7 browsers) / signed out |
 | A2 | View registration analytics | `/` | admin | Tiles and charts, filterable |
 | A3 | Search / filter registrations | `/registrations` | admin | Matching rows |
 | A4 | View one registration | `/registrations/[id]` | admin | All answers |
@@ -221,6 +243,12 @@ There is no sign-up page. Accounts are email + password pairs set in environment
 | A14 | Accredit by typed code | `/accredit` | both | Same as scanning |
 | A15 | Find and accredit someone without a QR | `/accredit` search | both | Same as scanning |
 | A16 | Undo a scan | `/accredit` result panel | both | Accreditation removed |
+| A17 | See and sign out your other browsers | `/account` | admin, owner | Those browsers go to sign-in |
+| A18 | Change your password | `/account` | team admins | New password; other browsers signed out |
+| A19 | Add an admin or scanner | `/team` | owner | Account created; details shown once |
+| A20 | Reset someone's password | `/team` | owner | New password shown once; they're signed out |
+| A21 | Sign someone out everywhere | `/team` | owner | All their sessions end |
+| A22 | Remove an account | `/team` | owner | Can't sign in; signed out at once |
 
 ---
 
@@ -235,7 +263,8 @@ cd admin        && npm run dev     # http://localhost:3001
 ```
 
 - **Database:** all three use `tlc.db` in the workspace folder. It already holds about 300 sample registrations and about 120 sample attendees (emails ending `@example.test`), plus your real registration. Add more with `npm run db:seed` in `registration/` or `orientation/`.
-- **Accounts:** local test accounts are in `admin/.env.local`. `ADMIN_USERS` is an admin and `SCANNER_USERS` is a scanner. Locally the password is the text after the email and colon.
+- **Accounts:** local test accounts are in `admin/.env.local`. `ADMIN_USERS` is an **owner** (sees Team) and `SCANNER_USERS` is a scanner. Locally the password is the text after the email and colon. Add team admins and scanners on the Team page.
+- **Admin tables:** run `npm run db:migrate` once in `admin/` to create `admin_users` and `admin_sessions` in `tlc.db`.
 - **Phones:** to open the public sites on a phone on the same Wi-Fi, use the "Network" URL that `npm run dev` prints, e.g. `http://192.168.x.x:3002`.
 - **Scanner camera:** browsers only allow the camera on HTTPS or `localhost`. Two ways to test:
   - Show the pass on your phone to the **laptop's webcam** at `http://localhost:3001/accredit`.
@@ -296,10 +325,26 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 |---|---|---|---|---|
 | A1 ★ | Open the admin signed out | Redirected to sign-in | ☐ | |
 | A2 | Wrong password | "Incorrect email or password." | ☐ | |
-| A3 ★ | Sign in as admin | Overview; sidebar: Overview, Registrations, Orientation, Accreditation | ☐ | |
+| A3 ★ | Sign in as owner | Overview; sidebar: Overview, Registrations, Orientation, Accreditation, Team, Account; "Owner" under TLC 2026 | ☐ | |
 | A4 ★ | Sign in as scanner | Accreditation page; only that link in the sidebar | ☐ | |
 | A5 ★ | As scanner, type `/registrations` or `/orientation` in the address bar | Sent back to Accreditation | ☐ | |
 | A6 | Sign out | Back to sign-in; pages need signing in again | ☐ | |
+
+### Admin: accounts, team and sessions
+
+| ID | Steps | Expected | ✓ | Notes |
+|---|---|---|---|---|
+| T1 ★ | On sign-in, type a password and press the eye; press again | Password shown, then hidden | ☐ | |
+| T2 ★ | As owner, Team → add an admin with **Generate** | Details shown once with Copy; account in the table | ☐ | |
+| T3 | Add with an empty form; then with an email that already exists | Field errors; "There is already an account with this email."; typed password kept | ☐ | |
+| T4 ★ | Sign in as the new admin (another browser) | Overview; sidebar has Account but **not** Team; `/team` sends you to Overview | ☐ | |
+| T5 | New admin: Account → change password (try a wrong current password first) | Wrong one refused; then "Password changed" | ☐ | |
+| T6 ★ | Sign the same account in on 8 browsers/profiles (or private windows) | Account page shows 7 of 7; the first browser shows "Your session ended" on its next click | ☐ | |
+| T7 | Account → Sign out all other browsers | Only "This browser" left; others go to sign-in | ☐ | |
+| T8 ★ | Owner: Reset password for the new admin | New details shown once; the admin's open browser is signed out | ☐ | |
+| T9 ★ | Owner: Remove the admin | Gone from the table; their open browser is signed out; they can't sign in | ☐ | |
+| T10 | Owner: add a **Scanner**, sign in as it | Lands on Accreditation; `/account` and `/registrations` send it back | ☐ | |
+| T11 | Stay signed in for 4 hours (or come back later) | Next click shows "Your session ended" | ☐ | |
 
 ### Admin: registrations
 
@@ -362,7 +407,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 |---|---|---|
 | Deploy the three projects + one Turso database | all | See DEPLOYMENT.md |
 | Privacy notice page + data-retention decision | registration, orientation | Contact and religious data is sensitive under the NDPA 2023 |
-| Real admin and scanner accounts (hashed) | admin | Local test accounts must not be used in production |
+| Real owner accounts (hashed, in `ADMIN_USERS`), then add admins and scanners on the Team page | admin | Local test accounts must not be used in production |
 | Run the [test checklist](#7-test-checklist) on real phones | all | Especially O5 (save pass) and S10 (iPhone + Android scanning) |
 | Decide whether to use `ATTENDANCE_CODE` | orientation | Stops people marking attendance from home |
 
@@ -383,7 +428,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 |---|---|---|
 | Per-gate / per-volunteer accreditation stats, and an axis board on outreach day | admin | Live view of who has arrived where |
 | Offline-tolerant scanner (queue scans without signal, sync later) | admin | Patchy mobile data at venues |
-| Account management in the UI (add/remove admins and scanners) instead of env vars, plus 2FA | admin | Easier, safer team changes |
+| Two-factor sign-in (authenticator app) and "forgot password" by email | admin | Today an owner resets passwords; 2FA protects accounts if a password leaks |
 | Stored audit log (who deleted/accredited what) visible in the admin | admin | Today audit lines go to Vercel logs only |
 | Registrant self-service: view or update my registration via an emailed link | registration | Fewer admin edits |
 | Reuse for TLC 2027 (year/edition setting, archive 2026) | all | Avoid rebuilding each year |
@@ -393,5 +438,6 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 - No emails or SMS are sent by any app.
 - Orientation attendance doesn't require a prior registration, and doesn't record centre/axis (the admin shows the registration when emails match).
 - The scanner needs a data connection.
-- Admin accounts are env-var based, with no 2FA.
+- Admin accounts have no 2FA and no self-service "forgot password"; an owner resets it on the Team page (owners change theirs in Vercel).
+- Sessions end after 4 hours, so outreach-day volunteers may need to sign in again during a long day.
 - A QR pass can be shown by someone else; the scanner shows the holder's name so the gate can check.

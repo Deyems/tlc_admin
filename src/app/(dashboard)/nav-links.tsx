@@ -1,6 +1,6 @@
 "use client";
 
-import { LayoutDashboard, ScanLine, Table2, UserCheck } from "lucide-react";
+import { CircleUser, LayoutDashboard, ScanLine, Table2, UserCheck, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Role } from "@/lib/session";
@@ -10,10 +10,15 @@ const LINKS = [
   { href: "/registrations", label: "Registrations", icon: Table2, roles: ["admin"] },
   { href: "/orientation", label: "Orientation", icon: UserCheck, roles: ["admin"] },
   { href: "/accredit", label: "Accreditation", icon: ScanLine, roles: ["admin", "scanner"] },
+  { href: "/team", label: "Team", icon: UsersRound, roles: ["owner"] },
+  { href: "/account", label: "Account", icon: CircleUser, roles: ["admin"] },
 ] as const;
 
-export function NavLinks({ role }: { role: Role }) {
-  return <NavList pathname={usePathname()} role={role} />;
+/** "owner" = an admin listed in ADMIN_USERS (sees the Team page as well). */
+type Audience = Role | "owner";
+
+export function NavLinks({ role, owner }: { role: Role; owner: boolean }) {
+  return <NavList pathname={usePathname()} audience={owner ? ["admin", "owner"] : [role]} />;
 }
 
 /** Placeholder with the same footprint, shown until the session and pathname are known. */
@@ -21,10 +26,10 @@ export function NavLinksFallback() {
   return <nav className="flex gap-1 lg:mt-8 lg:flex-col" aria-hidden />;
 }
 
-function NavList({ pathname, role }: { pathname: string; role: Role }) {
+function NavList({ pathname, audience }: { pathname: string; audience: Audience[] }) {
   return (
     <nav className="flex gap-1 lg:mt-8 lg:flex-col">
-      {LINKS.filter((l) => (l.roles as readonly Role[]).includes(role)).map(({ href, label, icon: Icon }) => {
+      {LINKS.filter((l) => (l.roles as readonly Audience[]).some((r) => audience.includes(r))).map(({ href, label, icon: Icon }) => {
         const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
         return (
           <Link
