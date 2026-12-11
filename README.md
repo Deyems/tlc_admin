@@ -30,10 +30,11 @@ What each app does, the user flows and a test checklist are in [PRODUCT.md](PROD
 | `/registrations` | Table of registrations, newest first, 25 per page: name, email and phone, centre and country, package, reference, registration time. **Search** across name, email, phone and reference. **Filters**: centre, country, package, gender, age bracket, involvement (outreach, vehicle, counsellor, follow-up, TKP info, pledge). Selects apply immediately. Each row opens the detail page. "Export filtered / all to CSV". |
 | `/registrations/[id]` | Everything one person submitted, grouped as Personal, Centre & location, Involvement (✓/✗ list + pledge amount) and Additional information. Buttons: **Email** (`mailto:`), **Call** (`tel:`), **Delete**. Delete asks for confirmation, then frees the email to register again; it is logged as `[audit] <admin> deleted registration <id>`. |
 | `/registrations/export` | Downloads a UTF-8 CSV (Excel-friendly BOM) of every column, honouring the same filters as the list. Cells starting with `= + - @` are prefixed with `'` so spreadsheet apps cannot run them as formulas. |
-| `/orientation` | Everyone who marked attendance at orientation (the "expected on outreach day" list). Tiles: attended, accredited, not yet accredited, chose a unit. Bar lists: **preferred unit**, **attendance by day**, **accreditation by hour** (outreach-day check-in flow). Table with **search** (name, email, phone digits, pass code) and filters (unit, accreditation status, orientation day), 25 per page, "Export filtered / all to CSV". |
-| `/orientation/[id]` | One attendee: contact details, unit, pass code, accreditation time and who did it. **Accredit now / Undo accreditation**, **Delete** (frees the email and voids the QR). Shows their **TLC 2026 registration** (reference, centre, package) if the same email registered, linking to it. |
-| `/orientation/export` | CSV of attendees with the same filters (same formula-injection protection). |
-| `/accredit` | **Outreach-day scanner.** Phone camera → QR → accredited in one step, with a green / amber / red result, a beep and vibration. The same pass held in view isn't counted twice; a repeat scan later shows "Already accredited at 08:42 by …". **Undo** on each success. **Enter pass code** (forgives case, missing dashes, O/0 and I/L/1) and **No QR? Search** by name, phone or email for people without their pass. Live "accredited so far" counter. Available to admins and scanner accounts. |
+| `/orientation` | Everyone who filled in the orientation form. Tiles: **awaiting confirmation**, **confirmed at orientation** (have a QR pass: the "expected on outreach day" number), accredited (% of confirmed), chose a unit. Bar lists: preferred unit (confirmed), forms submitted by day, accreditation by hour. Table with a **status** column, **search** (name, email, phone digits, pass code) and filters (unit, status: awaiting / confirmed / accredited, day), 25 per page, "Export filtered / all to CSV". Buttons: **Confirm attendance** (with the number waiting) and Open scanner. |
+| `/orientation/confirm` | **Confirm attendance** (admins only): the queue used at the orientation venue. Everyone waiting, newest first, re-read every 5 seconds; search by name, email or phone; **Confirm** marks the person as physically present (`confirmed_at`, `confirmed_by`), which makes their QR pass appear on their phone. **Recently confirmed** lists the last 8 with **Undo** (not possible once accredited). |
+| `/orientation/[id]` | One attendee: contact details, unit, pass code (once confirmed), **Status** (awaiting confirmation, or confirmed with time and admin; then accreditation time and who did it). **Confirm attendance** while waiting; **Accredit now** / **Undo confirmation** once confirmed; **Undo accreditation**; **Delete** (frees the email and voids the QR). Shows their **TLC 2026 registration** (reference, centre, package) if the same email registered, linking to it. |
+| `/orientation/export` | CSV of attendees with the same filters (same formula-injection protection), including *Confirmed at* / *Confirmed by*. The pass code is left blank for anyone not yet confirmed. |
+| `/accredit` | **Outreach-day scanner.** Phone camera → QR → accredited in one step, with a green / amber / red result, a beep and vibration. The same pass held in view isn't counted twice; a repeat scan later shows "Already accredited at 08:42 by …". **Undo** on each success. Passes never confirmed at orientation are refused with a red **"Not confirmed at orientation"**, and show as *Not confirmed* (no Accredit button) in search. **Enter pass code** (forgives case, missing dashes, O/0 and I/L/1) and **No QR? Search** by name, phone or email for people without their pass. Live "accredited so far" counter. Available to admins and scanner accounts. |
 
 ### Charts
 
@@ -73,6 +74,8 @@ The charts are written by hand (SVG and HTML, no chart library) to a fixed spec:
 
 Orientation & accreditation tested in Chrome with a fake camera feed showing a real pass QR: scanning accredits through both decoders (`BarcodeDetector` and the `jsqr` fallback); holding the QR in view doesn't double-count; manual codes typed as `tlco4wtpqnh` resolve; repeats show "Already accredited" with time and admin; unknown codes show "Pass not found"; search, undo and the counter work. A scanner account lands on `/accredit`, has only that link, and is redirected there from `/`, `/registrations`, `/orientation` and the CSV routes.
 
+Orientation confirmation tested in Chrome against copies of both apps on the local database (23 checks): the participant's waiting screen has no QR and the pass code isn't in its HTML; the scanner refuses the unconfirmed pass and search flags it; the queue lists and searches the person, **Confirm** records the admin, and the phone shows the QR 1.5–4.5 s later without reloading; the pass then accredits, and Undo confirmation is no longer offered; a pass issued before this change still accredits; Undo confirmation brings back the waiting screen; tiles, the status filter and the CSV (new columns, no code for people waiting) are right; a scanner account is sent away from the queue.
+
 Accounts and sessions tested in Chrome (32 checks): the eye button shows and hides the password; an owner sees Team and Account, a team admin sees Account only and is sent away from `/team`; adding an account validates every field, refuses duplicates and owner emails, keeps the typed password after a failed submit, stores the email lower-cased and the password only as an scrypt hash; the 8th sign-in of one account leaves exactly 7 sessions and the oldest browser lands on "Your session ended" with its cookie cleared; "Sign out all other browsers", password change (wrong current password and mismatches refused), password reset, an expired session and a removed account each end the affected sessions on the next click; a team scanner lands on `/accredit` and is kept off `/account`.
 
 Tested over HTTP: hashed-password sign-in; 12 wrong attempts from one network → the 11th and 12th are refused, and even the correct password is refused until the window passes; `next=/\evil.com` and `next=//evil.com` → `/`; all headers present. Earlier tests: signed-out requests to `/` and `/registrations/export` → redirect to login; wrong password → error shown, no cookie; correct password → 303 to `/` with cookie; dashboard, search, detail and CSV all return the expected data. The filtered dashboard count was checked against a direct SQL query.
@@ -108,7 +111,9 @@ src/
       orientation/
         page.tsx, loading.tsx      orientation stats + attendee list/filters
         [id]/page.tsx              attendee detail + matching registration
-        [id]/participant-actions.tsx, [id]/actions.ts   accredit / undo / delete
+        [id]/participant-actions.tsx, [id]/actions.ts   confirm / undo / accredit / undo / delete
+        confirm/page.tsx           Confirm attendance queue (admins)
+        confirm/confirm-row.tsx, confirm/actions.ts, confirm/refresh.tsx   Confirm / Undo buttons, actions, 5-second refresh
         export/route.ts            CSV download
       accredit/
         page.tsx                   outreach-day scanner (admins and scanners)
@@ -135,7 +140,7 @@ vercel.json                        pins functions to London (lhr1)
     generate-password.ts           readable random passwords (Team page "Generate")
     protection.ts                  client IP, rate limiter, BotID check (identical in all three repos)
     queries.ts                     dashboard aggregates, list/search/export, delete
-    orientation-queries.ts         orientation stats, list/search/export, atomic accreditation
+    orientation-queries.ts         orientation stats, list/search/export, confirm / undo confirmation, atomic accreditation (confirmed passes only)
 ```
 
 ---

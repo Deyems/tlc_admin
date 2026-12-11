@@ -22,15 +22,15 @@ How TLC worked by hand, and which app now handles each stage:
 |---|---|---|
 | 1. Register | A registration form is sent out. | **Registration site** (`registration/`): people register online, once per email. |
 | 2. Invite to orientation | An orientation date is scheduled and an SMS is sent to people who registered. | **Not built yet** (see the [roadmap](#8-roadmap)). Use the admin's CSV export of phone numbers with your SMS tool. |
-| 3. Attend orientation | People who come are recorded; they count as "99% going", so plans can be made for them and their axis. | **Orientation site** (`orientation/`): attendees mark their own attendance on their phones and get a **QR pass**. |
+| 3. Attend orientation | People who come are recorded; they count as "99% going", so plans can be made for them and their axis. | **Orientation site** (`orientation/`) + **Admin → Confirm attendance**: attendees fill in the form on their phones; an orientation staff member (admin) confirms each person is physically there, and only then does the **QR pass** appear (the stakeholders' "Option A"). |
 | 4. Outreach day | Participants are accredited, then go to their axis to preach. | **Admin → Accreditation** (`admin/`): volunteers scan each QR pass; each pass is accepted once. |
 | Throughout | Spreadsheets. | **Admin dashboard**: analytics, search, each person's details, CSV exports. |
 
 ```
- Registration site          Orientation site               Admin (Accreditation)
- ─────────────────          ────────────────               ─────────────────────
- register online   ──►   mark attendance at venue   ──►   scan QR on outreach day
- (TLC26-XXXXXX ref)        (QR pass TLC-XXXX-XXXX)          ("Accredited ✓")
+ Registration site      Orientation site          Admin (Confirm)           Admin (Accreditation)
+ ─────────────────      ────────────────          ───────────────           ─────────────────────
+ register online  ──►  fill in form at venue ──►  staff confirm present ──►  scan QR on outreach day
+ (TLC26-XXXXXX ref)     ("Waiting…" screen)        (QR pass appears)          ("Accredited ✓")
                          └──────────── Admin dashboard: analytics · search · export ───────────┘
 ```
 
@@ -41,8 +41,8 @@ How TLC worked by hand, and which app now handles each stage:
 | Folder | Repository | Who uses it | Local URL | What it does |
 |---|---|---|---|---|
 | `registration/` | [`tlc_user`](https://github.com/Deyems/tlc_user) | The public | http://localhost:3000 | Landing page and a 4-step registration form: personal details, faith and how they will serve, centre and location, then review. One registration per email. Issues a reference such as `TLC26-7XC25V`. |
-| `orientation/` | [`tlc_orientation`](https://github.com/Deyems/tlc_orientation) | People at orientation | http://localhost:3002 | One short form (name, phone, email, optional unit) that marks attendance and issues a **QR pass**. Lost passes are recovered with email + phone. |
-| `admin/` | [`tlc_admin`](https://github.com/Deyems/tlc_admin) | TLC team (admins), outreach-day volunteers (scanners) | http://localhost:3001 | Sign-in, an overview dashboard, the registration list and detail pages, the orientation list, stats and detail pages, CSV exports, and the **QR accreditation scanner**. |
+| `orientation/` | [`tlc_orientation`](https://github.com/Deyems/tlc_orientation) | People at orientation | http://localhost:3002 | One short form (name, phone, email, optional unit). After it, a "Waiting for confirmation" screen; once staff confirm the person in the admin, the same page turns into their **QR pass**. Lost passes are recovered with email + phone. |
+| `admin/` | [`tlc_admin`](https://github.com/Deyems/tlc_admin) | TLC team (admins), outreach-day volunteers (scanners) | http://localhost:3001 | Sign-in, an overview dashboard, the registration list and detail pages, the orientation list, stats and detail pages, the **Confirm attendance** queue for orientation staff, CSV exports, the **QR accreditation scanner**, and Team / Account pages. |
 
 All three are Next.js 16 apps, deployed as three separate Vercel projects on the free tier. They share **one SQLite database**: `tlc.db` in the workspace folder locally, and Turso in production.
 
@@ -53,7 +53,7 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
 | Table | Written by | Read by | One row = |
 |---|---|---|---|
 | `registrations` | registration site | admin | one registered person (unique email) |
-| `participants` | orientation site; admin (accreditation) | admin; orientation (pass page) | one person who attended orientation (unique email) |
+| `participants` | orientation site; admin (confirmation, accreditation) | admin; orientation (pass page) | one person who filled in the orientation form (unique email); `confirmed_at` set = staff confirmed they were there |
 | `rate_limits` | all three | all three | an abuse-protection counter |
 
 - **The link between the two is the email address.**
@@ -64,7 +64,7 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
   | Identifier | Example | Where it comes from |
   |---|---|---|
   | Registration reference | `TLC26-7XC25V` | Shown after registering |
-  | Pass code | `TLC-7KQ4-M2XP` | Under the QR on the pass; this is what the QR encodes |
+  | Pass code | `TLC-7KQ4-M2XP` | Under the QR on the pass; this is what the QR encodes. Shown only once staff have confirmed the person |
   | Pass link | `/pass/<22 random characters>` | The participant's private link to their pass |
 
 ---
@@ -95,22 +95,27 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
 
 1. At the venue, open the orientation site on your phone (share its link or a QR poster of it).
 2. Fill in full name ★, phone ★ and email ★. Optionally pick a **unit**: Welfare, Children, Medical, Prayer, Counselling or *No preference*. If the team set a **venue code**, enter it ★.
-3. Press **Mark my attendance**. You land on your **pass**:
-   - the banner *"You're marked present, <name>!"*;
-   - your name and unit;
+3. Press **Mark my attendance**. You land on a **waiting screen**:
+   - the banner *"Thanks, <name>! Your details are in."*;
+   - your name and unit, and **Waiting for confirmation**: *"Show this screen to an orientation staff member…"*;
+   - no QR and no pass code yet. The page checks for confirmation every 5 seconds (*"Checking for confirmation…"*), pauses while the screen is off, and after 30 minutes shows a **Check now** button instead.
+4. Show the screen to a staff member. They find you in the admin's **Confirm attendance** queue and press **Confirm**.
+5. Within a few seconds the same page turns into your **pass**:
+   - the banner *"You're confirmed, <name>!"*;
    - the **QR code**, and the **pass code** printed under it.
-4. Save it with **Save pass image** (on phones this opens the share sheet: Save to Photos or WhatsApp), **Save link**, or a screenshot.
+6. Save it with **Save pass image** (on phones this opens the share sheet: Save to Photos or WhatsApp), **Save link**, or a screenshot.
 
 **Rules:**
 - **One attendance per email.**
-- **Submitting again** with the same email **and** the same phone (in any format: `0803…` = `+234 803…`) reopens your original pass, with *"Welcome back"*.
+- **Submitting again** with the same email **and** the same phone (in any format: `0803…` = `+234 803…`) reopens your original page, with *"Welcome back"*: the pass if you're confirmed, or *"…You're still waiting for a staff member to confirm you"*.
+- **Closing the waiting screen** is fine: **Find my pass** (or submitting again) brings it back.
 - **Same email, different phone:** refused, with *"This email has already been used to mark attendance with a different phone number…"*.
 
 ### 4.3 Find my pass (orientation site)
 
 1. **Find my pass** (top-right of the home page, or `/find`).
 2. Enter the email and phone used at orientation, then press **Show my pass**.
-3. The result is either your pass, or *"We couldn't find a pass with that email and phone number…"*. The same message is used whether the email or the phone is wrong.
+3. The result is your pass (or the waiting screen, if staff haven't confirmed you yet), or *"We couldn't find a pass with that email and phone number…"*. The same message is used whether the email or the phone is wrong.
 
 ### 4.4 Outreach day (participant)
 
@@ -127,8 +132,9 @@ Show the QR pass (image, link or screenshot) at the accreditation point. If the 
 | P5 | Centre not in list | Step 3 → "My center not found" | Asks which centre/city |
 | P6 | Submit registration | Step 4 | Reference issued; the email can't be used again |
 | P7 | Resume a draft | Reopen `/register` within 12 hours | Answers restored; **Start over** clears them |
-| P8 | Mark attendance | Orientation `/` | QR pass issued |
-| P9 | Re-open own pass | Orientation `/` again (same email + phone) or `/find` | The same pass, not a new one |
+| P8 | Mark attendance | Orientation `/` | Waiting screen; no QR until staff confirm |
+| P8a | Wait for confirmation | Waiting screen, shown to staff | Turns into the QR pass on its own after **Confirm** |
+| P9 | Re-open own pass | Orientation `/` again (same email + phone) or `/find` | The same pass (or waiting screen), not a new one |
 | P10 | Save the pass | Pass page → Save pass image / Save link | PNG pass card / shareable link |
 
 ---
@@ -140,8 +146,8 @@ Show the QR pass (image, link or screenshot) at the accreditation point. If the 
 | Role | Created with | Can do |
 |---|---|---|
 | **Owner** | `ADMIN_USERS` env var in Vercel (hash with `npm run hash-password`) | Everything below, plus the **Team** page (add, reset, remove accounts). Keep to 1–3 trusted people. |
-| **Admin** | An owner, on the **Team** page | Everything below except Team |
-| **Scanner** (outreach-day volunteer) | An owner, on the **Team** page (or `SCANNER_USERS` env var) | **Only** the Accreditation page. Sees name, unit and pass code; never emails, phones or registration data. |
+| **Admin** | An owner, on the **Team** page | Everything below except Team, including **confirming orientation attendance** |
+| **Scanner** (outreach-day volunteer) | An owner, on the **Team** page (or `SCANNER_USERS` env var) | **Only** the Accreditation page. Sees name, unit and pass code; never emails, phones or registration data. Can't confirm orientation attendance. |
 
 There is no sign-up page. Owners are set in Vercel; everyone else is added by an owner in the app, with no redeploy and no fixed limit (20+ accounts is fine). Passwords are only ever stored as scrypt hashes.
 
@@ -179,16 +185,27 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
 
 ### 5.5 Orientation (`/orientation`) — the "expected on outreach day" list
 
-- **Tiles:** attended orientation, accredited, not yet accredited, chose a unit.
-- **Charts:** preferred unit, attendance by day, accreditation by hour.
-- **Table:** search by name, email, phone or pass code; filters for unit, accreditation status and orientation day; **Export to CSV**; **Open scanner**.
+- **Tiles:** awaiting confirmation (and how many submitted the form), confirmed at orientation (= have a QR pass, expected on outreach day), accredited (% of confirmed), chose a unit.
+- **Charts:** preferred unit (confirmed attendees), forms submitted by day, accreditation by hour.
+- **Buttons:** **Confirm attendance** (with the number waiting) and **Open scanner**.
+- **Table:** search by name, email, phone or pass code; filters for unit, **status** (awaiting confirmation / confirmed, not yet accredited / accredited) and day; **Export to CSV** (adds *Confirmed at* and *Confirmed by*; no pass code for people still waiting).
 - **Click a row** to open the attendee's page:
-  - their details and pass code;
-  - outreach-day status;
-  - **Accredit now / Undo accreditation**, and **Delete** (their QR stops working and their email is freed);
+  - their details, and the pass code once confirmed;
+  - **Status**: awaiting confirmation, or confirmed (when and by whom), then outreach-day accreditation;
+  - **Confirm attendance** (while waiting), **Accredit now** and **Undo confirmation** (confirmed, not accredited), **Undo accreditation** (accredited), and **Delete** (their QR stops working and their email is freed);
   - their **TLC 2026 registration** (reference, centre and package, linked), if the same email registered.
 
-### 5.6 Accreditation (`/accredit`) — outreach-day scanner
+### 5.6 Confirm attendance (`/orientation/confirm`) — at the orientation venue
+
+The step that turns a submitted form into a QR pass. Admins only (scanner accounts can't open it).
+
+1. Open **Confirm attendance** in the sidebar, on a phone or laptop at the venue.
+2. **Waiting** lists everyone who submitted the form and isn't confirmed yet, newest first: name, phone, email, unit and *"sent 2 min ago"*. New submissions appear on their own (the list re-checks every 5 seconds).
+3. The participant shows you their *"Waiting for confirmation"* screen. Find them (usually at the top, or **Search** by name, email or phone) and press **Confirm** only when you can see they're there.
+4. Their phone turns into the QR pass within a few seconds. They move to **Recently confirmed**, with who confirmed them and their pass code.
+5. Tapped the wrong person? **Undo** in Recently confirmed (or on their attendee page). Their pass stops working until they're confirmed again. Not possible once they've been accredited.
+
+### 5.7 Accreditation (`/accredit`) — outreach-day scanner
 
 1. Press **Start camera** and allow camera access. Use the back camera; **Switch** changes cameras and **Stop** turns the camera off.
 2. Hold a QR pass inside the frame. The result appears at once, with a beep and vibration:
@@ -197,14 +214,15 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
    |---|---|---|
    | **Accredited** | green | name, unit, code, and **Undo** |
    | **Already accredited** | amber | when and by whom (possible pass sharing: check the name) |
+   | **Not confirmed at orientation** | red | name and unit: they filled in the form but no staff member confirmed them, so the pass isn't valid. Refer them to the planning team |
    | **Pass not found** | red | the code that didn't match |
 
-3. Holding the same QR in view doesn't count twice. The **Accredited so far: N of M** counter updates live.
+3. Holding the same QR in view doesn't count twice. The **Accredited so far: N of M** counter updates live (M = everyone confirmed at orientation).
 4. No QR?
    - **Enter pass code**: forgiving of case, missing dashes, and O/0 or I/L/1 mix-ups.
-   - **No QR? Search**: by name, phone or email, then **Accredit** on the right person.
+   - **No QR? Search**: by name, phone or email, then **Accredit** on the right person. People never confirmed at orientation are marked *Not confirmed*, with no Accredit button.
 
-### 5.7 Your account (`/account`) — admins and owners
+### 5.8 Your account (`/account`) — admins and owners
 
 - **Signed-in browsers**: each browser you're signed in on ("Chrome on macOS"), when it signed in and when it ends; "This browser" marks the current one.
   - **Sign out** a single other browser, or **Sign out all other browsers** (e.g. after using a shared computer).
@@ -212,7 +230,7 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
   - Team accounts change their own: current password, new (12+ characters), repeat. Your other browsers are signed out.
   - Owners are told their password lives in `ADMIN_USERS` in Vercel.
 
-### 5.8 Team (`/team`) — owners only
+### 5.9 Team (`/team`) — owners only
 
 1. **Add an account**: name, email, role (**Admin** or **Scanner**) and a password. Type one or press **Generate** (e.g. `hT7k-Xm3p-…`); the eye button shows it.
 2. The sign-in details are shown **once** with **Copy details**. Pass them on privately; they can change the password on their Account page.
@@ -223,7 +241,7 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
    - **Remove**: deletes the account and signs them out at once.
    - Accounts set in Vercel (owners, `SCANNER_USERS`) can only be signed out here; change them in Vercel.
 
-### 5.9 Every admin action at a glance
+### 5.10 Every admin action at a glance
 
 | # | Action | Where | Role | Result |
 |---|---|---|---|---|
@@ -238,8 +256,8 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
 | A9 | View an attendee + linked registration | `/orientation/[id]` | admin | Details, status, registration |
 | A10 | Accredit / undo from the attendee page | `/orientation/[id]` | admin | Status changes; audit log line |
 | A11 | Delete an attendee | `/orientation/[id]` | admin | Row removed; QR void; email freed |
-| A12 | Export attendees CSV | `/orientation` | admin | CSV including accreditation time and by whom |
-| A13 | Scan a QR pass | `/accredit` | both | Accredited / already / not found |
+| A12 | Export attendees CSV | `/orientation` | admin | CSV including confirmation and accreditation, with times and by whom |
+| A13 | Scan a QR pass | `/accredit` | both | Accredited / already / not confirmed / not found |
 | A14 | Accredit by typed code | `/accredit` | both | Same as scanning |
 | A15 | Find and accredit someone without a QR | `/accredit` search | both | Same as scanning |
 | A16 | Undo a scan | `/accredit` result panel | both | Accreditation removed |
@@ -249,6 +267,8 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
 | A20 | Reset someone's password | `/team` | owner | New password shown once; they're signed out |
 | A21 | Sign someone out everywhere | `/team` | owner | All their sessions end |
 | A22 | Remove an account | `/team` | owner | Can't sign in; signed out at once |
+| A23 | Confirm someone is at orientation | `/orientation/confirm`, or the attendee page | admin | Their QR pass appears on their phone; audit log line |
+| A24 | Undo a confirmation | Recently confirmed, or the attendee page | admin | Pass stops working until confirmed again (not after accreditation) |
 
 ---
 
@@ -309,10 +329,11 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | O1 ★ | Open `/` on a phone | Welcome page, form, "How it works" | ☐ | |
 | O2 | Press Mark my attendance with nothing filled | Errors on name, phone, email; focus on the first | ☐ | |
 | O3 | Pick a unit, then tap it again | Selected, then cleared back to "No preference" | ☐ | |
-| O4 ★ | Submit valid details | Pass page: "You're marked present", QR, pass code | ☐ | |
+| O4 ★ | Submit valid details | "Thanks… Your details are in", **Waiting for confirmation**, *Checking for confirmation…*; **no** QR or pass code | ☐ | |
+| O4a ★ | Keep the waiting screen open; an admin confirms you (A15a) | Within ~5 seconds, without reloading: "You're confirmed", QR and pass code | ☐ | |
 | O5 ★ | Save pass image | Phone: share sheet / save; laptop: PNG downloads, shows name + QR + code | ☐ | |
 | O6 | Save link | Share sheet, or "Link copied" | ☐ | |
-| O7 ★ | Submit again: same email, phone written differently (`+234…`) | Same pass, "Welcome back" banner | ☐ | |
+| O7 ★ | Submit again: same email, phone written differently (`+234…`) | Same page (waiting screen or pass), "Welcome back" banner | ☐ | |
 | O8 | Same email, different phone | Refused with explanation | ☐ | |
 | O9 | `/find` with the right email + phone | Your pass | ☐ | |
 | O10 | `/find` with a wrong phone | "We couldn't find a pass…" | ☐ | |
@@ -363,11 +384,15 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 
 | ID | Steps | Expected | ✓ | Notes |
 |---|---|---|---|---|
-| A15 ★ | Orientation page after O4 | Your attendance counted; you're in the table | ☐ | |
-| A16 | Filter by unit / "Not yet accredited" / day; search by pass code | Correct rows | ☐ | |
+| A15 ★ | Orientation page after O4 | "Awaiting confirmation" tile counts you; you're in the table as *Awaiting confirmation*, with no pass code | ☐ | |
+| A15a ★ | Confirm attendance (sidebar) → find yourself → **Confirm** | You move to Recently confirmed ("by you", pass code); O4a happens on the phone | ☐ | |
+| A15b | Before confirming someone, search their name on the Accreditation page (No QR? Search) | Listed as *Not confirmed*, with no Accredit button | ☐ | |
+| A15c | Recently confirmed → **Undo**, then reload the participant's pass page | Back to the waiting screen; confirm again to restore the same pass | ☐ | |
+| A15d | Sign in as a scanner and open `/orientation/confirm` | Sent back to Accreditation | ☐ | |
+| A16 | Filter by unit / status (awaiting, confirmed, accredited) / day; search by pass code | Correct rows | ☐ | |
 | A17 ★ | Open an attendee who also registered (same email) | "TLC 2026 registration" section with reference and link | ☐ | |
 | A18 | Accredit now → Undo accreditation | Status flips both ways | ☐ | |
-| A19 | Export attendees CSV | Includes accredited time and by whom | ☐ | |
+| A19 | Export attendees CSV | Includes confirmed and accredited times and by whom; blank pass code for anyone still waiting | ☐ | |
 | A20 | Delete an attendee, then open their pass link | Pass link → Page not found; email can mark attendance again | ☐ | |
 
 ### Admin: accreditation (outreach day)
@@ -409,7 +434,8 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | Privacy notice page + data-retention decision | registration, orientation | Contact and religious data is sensitive under the NDPA 2023 |
 | Real owner accounts (hashed, in `ADMIN_USERS`), then add admins and scanners on the Team page | admin | Local test accounts must not be used in production |
 | Run the [test checklist](#7-test-checklist) on real phones | all | Especially O5 (save pass) and S10 (iPhone + Android scanning) |
-| Decide whether to use `ATTENDANCE_CODE` | orientation | Stops people marking attendance from home |
+| Give orientation staff admin accounts (Team page) and try the confirm queue on their phones | admin | Every attendee now needs a staff **Confirm** before getting a QR pass |
+| Decide whether to also use `ATTENDANCE_CODE` | orientation | Staff confirmation already stops passes for people who weren't there; the code just keeps the queue free of submissions from home |
 
 ### Next: close the gaps in the TLC journey
 
@@ -419,6 +445,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | **Funnel view**: registered → attended orientation → accredited, by centre/axis | admin | Shows who registered but skipped orientation (to follow up), and per-axis numbers for planning |
 | **Axis/centre on attendance**: take it from the matching registration, or ask at orientation | orientation, admin | "Plans can be made for them and their axis" needs the axis |
 | **Orientation session tracking**: which session/venue each attendee came to | orientation, admin | Different venues and dates; the venue code could identify the session |
+| **Orientation staff role**: an account that can only open Confirm attendance, like scanners can only open Accreditation | admin | Venue volunteers can confirm people without seeing registration data |
 | Confirmation email after registering and after orientation (with the pass link) | registration, orientation | People lose references and passes; email providers like Resend have free tiers |
 | Edit a registration or attendee (fix typos) instead of delete + redo | admin | Common support request |
 
@@ -429,6 +456,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | Per-gate / per-volunteer accreditation stats, and an axis board on outreach day | admin | Live view of who has arrived where |
 | Offline-tolerant scanner (queue scans without signal, sync later) | admin | Patchy mobile data at venues |
 | Two-factor sign-in (authenticator app) and "forgot password" by email | admin | Today an owner resets passwords; 2FA protects accounts if a password leaks |
+| Instant QR after Confirm over WebSockets (e.g. Ably's free tier) instead of the 5-second check | orientation, admin | Saves a few seconds per person; adds an outside service and key. Only worth it if the wait bothers staff |
 | Stored audit log (who deleted/accredited what) visible in the admin | admin | Today audit lines go to Vercel logs only |
 | Registrant self-service: view or update my registration via an emailed link | registration | Fewer admin edits |
 | Reuse for TLC 2027 (year/edition setting, archive 2026) | all | Avoid rebuilding each year |
@@ -438,6 +466,8 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 - No emails or SMS are sent by any app.
 - Orientation attendance doesn't require a prior registration, and doesn't record centre/axis (the admin shows the registration when emails match).
 - The scanner needs a data connection.
+- Only admins can confirm orientation attendance, so orientation-day staff get full admin access (registrations included). A narrower "orientation staff" role is a possible next step.
+- After a confirmation is undone, a participant who already had the pass open keeps seeing the QR until they reload; the scanner refuses it until they're confirmed again.
 - Admin accounts have no 2FA and no self-service "forgot password"; an owner resets it on the Team page (owners change theirs in Vercel).
 - Sessions end after 4 hours, so outreach-day volunteers may need to sign in again during a long day.
 - A QR pass can be shown by someone else; the scanner shows the holder's name so the gate can check.

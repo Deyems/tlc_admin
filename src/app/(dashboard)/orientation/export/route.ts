@@ -8,7 +8,9 @@ const COLUMNS = [
   ["email", "Email"],
   ["phone", "Phone"],
   ["unit", "Preferred unit"],
-  ["createdAt", "Attended orientation (UTC)"],
+  ["createdAt", "Submitted form (UTC)"],
+  ["confirmedAt", "Confirmed at orientation (UTC)"],
+  ["confirmedBy", "Confirmed by"],
   ["accreditedAt", "Accredited at (UTC)"],
   ["accreditedBy", "Accredited by"],
 ] as const;
@@ -31,7 +33,8 @@ export async function GET(request: NextRequest) {
   const rows = await exportParticipants(filters);
   const lines = [
     COLUMNS.map(([, h]) => cell(h)).join(","),
-    ...rows.map((row) => COLUMNS.map(([k]) => cell(row[k])).join(",")),
+    // An unconfirmed person has no pass yet: leave the code out so it can't be used.
+    ...rows.map((row) => COLUMNS.map(([k]) => cell(k === "code" && !row.confirmedAt ? "" : row[k])).join(",")),
   ];
   const stamp = new Date().toISOString().slice(0, 10);
   return new NextResponse("﻿" + lines.join("\r\n"), {

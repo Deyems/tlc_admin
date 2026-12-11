@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { sql } from "drizzle-orm";
-import { ArrowLeft, BadgeCheck, CircleDashed, Mail, Phone } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CircleCheck, CircleDashed, Hourglass, Mail, Phone } from "lucide-react";
 import { db, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { getParticipant } from "@/lib/orientation-queries";
@@ -42,7 +42,8 @@ export default async function OrientationAttendee({ params }: PageProps<"/orient
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{p.fullName}</h1>
           <p className="mt-1 text-sm text-muted">
-            <span className="font-mono">{p.code}</span> · Attended orientation {dateFmt.format(p.createdAt)}
+            {p.confirmedAt ? <span className="font-mono">{p.code}</span> : "Awaiting confirmation"} · Submitted the orientation form{" "}
+            {dateFmt.format(p.createdAt)}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -62,13 +63,31 @@ export default async function OrientationAttendee({ params }: PageProps<"/orient
             <Item label="Email" value={p.email} />
             <Item label="Phone" value={p.phone} />
             <Item label="Preferred unit" value={p.unit ?? "No preference"} />
-            <Item label="Pass code" value={p.code} mono />
+            <Item label="Pass code" value={p.confirmedAt ? p.code : "Issued when attendance is confirmed"} mono={!!p.confirmedAt} />
           </dl>
         </section>
 
         <section className="card overflow-hidden">
-          <h2 className="border-b border-line px-4 py-3 text-sm font-semibold">Outreach day</h2>
+          <h2 className="border-b border-line px-4 py-3 text-sm font-semibold">Status</h2>
           <div className="space-y-4 px-4 py-4">
+            {p.confirmedAt ? (
+              <p className="flex items-start gap-2.5 text-sm">
+                <CircleCheck className="mt-0.5 size-5 shrink-0 text-muted" aria-hidden />
+                <span>
+                  <span className="font-medium">Confirmed at orientation</span> {dateFmt.format(p.confirmedAt)}
+                  {p.confirmedBy && p.confirmedBy !== "before-confirmation-step" && <span className="block text-muted">by {p.confirmedBy}</span>}
+                  {p.confirmedBy === "before-confirmation-step" && <span className="block text-muted">recorded before staff confirmation was required</span>}
+                </span>
+              </p>
+            ) : (
+              <p className="flex items-start gap-2.5 text-sm text-amber-700 dark:text-amber-400">
+                <Hourglass className="mt-0.5 size-5 shrink-0" aria-hidden />
+                <span>
+                  <span className="font-medium">Awaiting confirmation.</span>{" "}
+                  <span className="text-muted">Confirm only when you can see the person is at orientation. This issues their QR pass.</span>
+                </span>
+              </p>
+            )}
             {p.accreditedAt ? (
               <p className="flex items-start gap-2.5 text-sm">
                 <BadgeCheck className="mt-0.5 size-5 shrink-0 text-series-1" aria-hidden />
@@ -79,10 +98,10 @@ export default async function OrientationAttendee({ params }: PageProps<"/orient
               </p>
             ) : (
               <p className="flex items-center gap-2.5 text-sm text-muted">
-                <CircleDashed className="size-5" aria-hidden /> Not accredited yet
+                <CircleDashed className="size-5" aria-hidden /> Not accredited on outreach day yet
               </p>
             )}
-            <ParticipantActions id={p.id} name={p.fullName} accredited={!!p.accreditedAt} />
+            <ParticipantActions id={p.id} name={p.fullName} confirmed={!!p.confirmedAt} accredited={!!p.accreditedAt} />
           </div>
         </section>
 

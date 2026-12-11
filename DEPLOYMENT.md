@@ -55,6 +55,8 @@ set -a; source registration/.env; set +a   # or export TURSO_DATABASE_URL=… TU
 
 Close that terminal afterwards: anything run in it talks to the live database.
 
+**Keep local development on the local file.** Each app's `.env.local` should say `TURSO_DATABASE_URL=file:../tlc.db`; put production values only in Vercel (and, if you keep them on your laptop, in `.env`, which `.env.local` overrides). `npm run dev` refuses a remote database with a clear error, because new code would otherwise run against a production schema that is only migrated on deploy, and test submissions would land in live data. To use a remote database on purpose (for example a separate `tlc-preview` database), add `ALLOW_REMOTE_DB_IN_DEV=1`.
+
 `rate_limits` needs no migration; the apps create it on first use.
 
 **Region.** All three `vercel.json` files pin functions to `lhr1` (London). Keep the functions next to the database: if your Turso location is Ireland use `dub1`, Frankfurt `fra1`, Paris `cdg1`, and change all three files.
@@ -114,6 +116,12 @@ Work through the test checklist in [PRODUCT.md](PRODUCT.md#7-test-checklist). Th
 - Admin: sign in, confirm both records appear (Registrations, Orientation; the attendee page links to the registration). Open **Accreditation** on a phone, allow the camera, scan the pass → "Accredited"; scan again → "Already accredited". Undo it, then delete the test records.
 - `curl -I https://<each-domain>` should show `strict-transport-security`, `x-frame-options: DENY` and `content-security-policy`.
 
+### Orientation-day checklist
+
+- Every attendee now needs a staff **Confirm** before their QR pass appears. Give each orientation staff member an **admin** account on the Team page and have them open **Confirm attendance** on their phones before doors open.
+- Put the orientation site's link (or a QR poster of it) at the entrance. People fill in the form, then show their "Waiting for confirmation" screen to a staff member, who confirms them; the QR appears on their phone within about 5 seconds.
+- The venue needs mobile data or Wi-Fi for both sides.
+
 ### Outreach-day checklist
 
 - Add a **scanner** account per gate or volunteer on the Team page (each account can be signed in on up to 7 phones); sign each phone in **that morning**. Sessions last **4 hours**, so plan for volunteers to sign in again mid-day, and keep an owner reachable to reset passwords.
@@ -131,7 +139,7 @@ Yes, with the setup above. What the code already handles:
 | Same person registering twice | Live check + server check + unique index on `email` (always stored lower-cased; safe even when submissions race) |
 | Same person marking orientation attendance twice | Unique email; re-submitting with the same email **and** phone returns the original pass; a different phone is refused |
 | Bots / spam submissions | Vercel BotID on every public form's server actions, a hidden honeypot field, per-network rate limits |
-| Marking attendance without being at orientation | Optional venue code (`ATTENDANCE_CODE`) |
+| Marking attendance without being at orientation | No QR pass until an admin confirms the person is physically there; the scanner refuses unconfirmed passes; optional venue code (`ATTENDANCE_CODE`) |
 | Guessing someone's pass page | Pass URLs carry a 128-bit random token; pages are `noindex` and send `Referrer-Policy: no-referrer` |
 | Forging a QR pass | The QR holds a random 40-bit code that is only meaningful to the signed-in scanner, which shows the holder's name to check; each pass can be accredited once (atomic), repeat scans show who accredited it and when |
 | Recovering someone else's pass | `/find` needs both email and phone; rate-limited per network and per email; the same vague answer for "no such email" and "wrong phone" |
@@ -185,4 +193,4 @@ git add -A && git commit -m "schema: …" && git push   # the production deploy 
 cd ../admin && git commit -am "schema: sync" && git push
 ```
 
-Deploy order for a schema change: the owner repo's production deploy migrates the database before it builds; deploy the admin copy after. Locally you can keep using `npm run db:push`; it only touches the repo's own table.
+Deploy order for a schema change: the owner repo's production deploy migrates the database before it builds; deploy the admin copy after. Example: for the orientation confirmation step (`0001_confirm_attendance.sql`), push **tlc_orientation first** (its deploy adds `confirmed_at` / `confirmed_by` and marks existing attendees as confirmed), then **tlc_admin**. If the admin went live first, its orientation pages would fail until the orientation deploy finished. Locally you can keep using `npm run db:push`; it only touches the repo's own table.

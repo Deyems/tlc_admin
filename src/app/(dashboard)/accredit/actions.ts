@@ -19,11 +19,14 @@ export type PassSummary = {
   unit: string | null;
   accreditedAt: string | null;
   accreditedBy: string | null;
+  /** False = never confirmed at orientation: no valid pass, can't be accredited. */
+  confirmed: boolean;
 };
 
 export type ScanResult =
   | { status: "accredited"; participant: PassSummary; counts: Counts }
   | { status: "already"; participant: PassSummary; counts: Counts }
+  | { status: "not_confirmed"; participant: PassSummary; counts: Counts }
   | { status: "not_found"; code: string; counts: Counts };
 export type Counts = { total: number; accredited: number };
 
@@ -34,17 +37,22 @@ const summary = (p: Participant): PassSummary => ({
   unit: p.unit,
   accreditedAt: p.accreditedAt?.toISOString() ?? null,
   accreditedBy: p.accreditedBy,
+  confirmed: p.confirmedAt !== null,
 });
 
 async function respond(outcome: AccreditOutcome, by: string): Promise<ScanResult> {
   const counts = await accreditationCounts();
-  if (outcome.status === "not_found") return { status: "not_found", code: outcome.code, counts };
-  if (outcome.status === "accredited") {
-    console.info(`[audit] ${by} accredited ${outcome.participant.code}`);
+  switch (outcome.status) {
+    case "not_found":
+      return { status: "not_found", code: outcome.code, counts };
+    case "accredited":
+      console.info(`[audit] ${by} accredited ${outcome.participant.code}`);
+      return { status: "accredited", participant: summary(outcome.participant), counts };
+    case "already":
+      return { status: "already", participant: summary(outcome.participant), counts };
+    case "not_confirmed":
+      return { status: "not_confirmed", participant: summary(outcome.participant), counts };
   }
-  return outcome.status === "accredited"
-    ? { status: "accredited", participant: summary(outcome.participant), counts }
-    : { status: "already", participant: summary(outcome.participant), counts };
 }
 
 export async function accreditCodeAction(code: string): Promise<ScanResult> {

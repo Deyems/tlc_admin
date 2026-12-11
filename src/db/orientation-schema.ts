@@ -23,11 +23,23 @@ export const participants = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
+    /**
+     * Set when an orientation staff member (an admin) confirms the person is
+     * physically present. Null = waiting: the pass page shows no QR and the
+     * outreach-day scanner refuses the pass.
+     */
+    confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
+    /** Email of the admin who confirmed attendance. */
+    confirmedBy: text("confirmed_by"),
     /** Set when the participant is scanned/accredited on TLC outreach day. */
     accreditedAt: integer("accredited_at", { mode: "timestamp_ms" }),
     accreditedBy: text("accredited_by"),
   },
-  (t) => [index("participants_created_at_idx").on(t.createdAt), index("participants_unit_idx").on(t.unit)],
+  (t) => [
+    index("participants_created_at_idx").on(t.createdAt),
+    index("participants_unit_idx").on(t.unit),
+    index("participants_confirmed_at_idx").on(t.confirmedAt),
+  ],
 );
 
 export type Participant = typeof participants.$inferSelect;
