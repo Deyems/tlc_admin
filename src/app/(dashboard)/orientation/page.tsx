@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BadgeCheck, ChevronLeft, ChevronRight, Download, ScanLine, Search } from "lucide-react";
+import { BadgeCheck, ChevronLeft, ChevronRight, CircleCheck, ClipboardCheck, Download, Hourglass, ScanLine, Search } from "lucide-react";
 import { BarList, Card, fmt, StatTile } from "@/components/charts";
 import { FilterForm, FilterSelect } from "@/components/filter-form";
 import { requireAdmin } from "@/lib/auth";
@@ -18,7 +18,7 @@ const dateFmt = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short
 const dayLabel = (ymd: string) =>
   new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const hourLabel = (ymdh: string) => `${dayLabel(ymdh.slice(0, 10))}, ${ymdh.slice(11)}`;
-const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}% of attendees` : "—");
+const pct = (n: number, d: number, of = "of confirmed") => (d ? `${Math.round((n / d) * 100)}% ${of}` : "—");
 
 export default async function OrientationPage({ searchParams }: PageProps<"/orientation">) {
   await requireAdmin();
@@ -39,36 +39,47 @@ export default async function OrientationPage({ searchParams }: PageProps<"/orie
     return `/orientation?${next}`;
   };
   const active = params.size > 0;
-  const withUnit = stats.total - (stats.units.find((u) => u.label === NO_UNIT)?.value ?? 0);
+  const withUnit = stats.confirmed - (stats.units.find((u) => u.label === NO_UNIT)?.value ?? 0);
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Orientation</h1>
-          <p className="mt-1 text-sm text-muted">People who marked attendance at orientation, and their outreach-day accreditation.</p>
+          <p className="mt-1 text-sm text-muted">
+            People who marked attendance at orientation, staff confirmation that they were there, and outreach-day accreditation.
+          </p>
         </div>
-        <Link
-          href="/accredit"
-          className="inline-flex items-center gap-2 rounded-lg bg-fg px-3.5 py-2 text-sm font-medium text-surface hover:opacity-90"
-        >
-          <ScanLine className="size-4" aria-hidden /> Open scanner
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/orientation/confirm"
+            className="inline-flex items-center gap-2 rounded-lg bg-fg px-3.5 py-2 text-sm font-medium text-surface hover:opacity-90"
+          >
+            <ClipboardCheck className="size-4" aria-hidden /> Confirm attendance
+            {stats.awaiting > 0 && <span className="rounded-full bg-surface/20 px-1.5 text-xs tabular-nums">{fmt(stats.awaiting)}</span>}
+          </Link>
+          <Link
+            href="/accredit"
+            className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3.5 py-2 text-sm font-medium hover:bg-surface-2"
+          >
+            <ScanLine className="size-4" aria-hidden /> Open scanner
+          </Link>
+        </div>
       </div>
 
       <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Attended orientation" value={stats.total} detail="Expected on outreach day" />
-        <StatTile label="Accredited" value={stats.accredited} detail={pct(stats.accredited, stats.total)} />
-        <StatTile label="Not yet accredited" value={stats.total - stats.accredited} detail={pct(stats.total - stats.accredited, stats.total)} />
-        <StatTile label="Chose a unit" value={withUnit} detail={pct(withUnit, stats.total)} />
+        <StatTile label="Awaiting confirmation" value={stats.awaiting} detail={`${fmt(stats.submitted)} submitted the form`} />
+        <StatTile label="Confirmed at orientation" value={stats.confirmed} detail="Have a QR pass · expected on outreach day" />
+        <StatTile label="Accredited" value={stats.accredited} detail={pct(stats.accredited, stats.confirmed)} />
+        <StatTile label="Chose a unit" value={withUnit} detail={pct(withUnit, stats.confirmed)} />
       </section>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <Card title="Preferred unit" subtitle="Where attendees would like to serve">
-          <BarList data={stats.units} total={stats.total} labelWidth="7.5rem" emptyText="No attendance yet" />
+        <Card title="Preferred unit" subtitle="Confirmed attendees: where they would like to serve">
+          <BarList data={stats.units} total={stats.confirmed} labelWidth="7.5rem" emptyText="No one confirmed yet" />
         </Card>
-        <Card title="Attendance by day" subtitle="West Africa Time">
-          <BarList data={stats.days.map((d) => ({ label: dayLabel(d.date), value: d.value }))} total={stats.total} labelWidth="7.5rem" emptyText="No attendance yet" />
+        <Card title="Forms submitted by day" subtitle="West Africa Time">
+          <BarList data={stats.days.map((d) => ({ label: dayLabel(d.date), value: d.value }))} total={stats.submitted} labelWidth="7.5rem" emptyText="No attendance yet" />
         </Card>
         <Card title="Accreditation by hour" subtitle="Outreach-day check-ins, West Africa Time">
           <BarList
@@ -103,7 +114,7 @@ export default async function OrientationPage({ searchParams }: PageProps<"/orie
         <FilterSelect name="unit" label="Unit" value={filters.unit} allLabel="All units" options={[...units, NO_UNIT]} />
         <FilterSelect
           name="status"
-          label="Accreditation"
+          label="Status"
           value={filters.status}
           allLabel="Everyone"
           options={Object.entries(STATUS).map(([value, label]) => ({ value, label }))}
@@ -136,8 +147,8 @@ export default async function OrientationPage({ searchParams }: PageProps<"/orie
                 <th className="px-4 py-2.5 font-medium">Contact</th>
                 <th className="px-4 py-2.5 font-medium">Unit</th>
                 <th className="px-4 py-2.5 font-medium">Pass code</th>
-                <th className="px-4 py-2.5 font-medium">Attended</th>
-                <th className="px-4 py-2.5 font-medium">Accredited</th>
+                <th className="px-4 py-2.5 font-medium">Submitted</th>
+                <th className="px-4 py-2.5 font-medium">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -153,16 +164,22 @@ export default async function OrientationPage({ searchParams }: PageProps<"/orie
                     <div className="text-xs text-muted">{row.phone}</div>
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">{row.unit ?? <span className="text-muted">No preference</span>}</td>
-                  <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{row.code}</td>
+                  <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">{row.confirmedAt ? row.code : <span className="text-muted">—</span>}</td>
                   <td className="px-4 py-3 whitespace-nowrap text-muted">{dateFmt.format(row.createdAt)}</td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     {row.accreditedAt ? (
                       <span className="inline-flex items-center gap-1.5">
                         <BadgeCheck className="size-4 text-series-1" aria-hidden />
-                        {dateFmt.format(row.accreditedAt)}
+                        Accredited {dateFmt.format(row.accreditedAt)}
+                      </span>
+                    ) : row.confirmedAt ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <CircleCheck className="size-4 text-muted" aria-hidden /> Confirmed
                       </span>
                     ) : (
-                      <span className="text-muted">Not yet</span>
+                      <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+                        <Hourglass className="size-4" aria-hidden /> Awaiting confirmation
+                      </span>
                     )}
                   </td>
                 </tr>

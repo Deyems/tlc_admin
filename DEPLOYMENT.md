@@ -8,11 +8,11 @@ The system is three Git repositories, each deployed as its own Vercel project, s
 |---|---|---|---|
 | [`Deyems/tlc_user`](https://github.com/Deyems/tlc_user) | `registration/` | public registration site | `registrations` |
 | [`Deyems/tlc_orientation`](https://github.com/Deyems/tlc_orientation) | `orientation/` | public orientation attendance + QR passes | `participants` |
-| [`Deyems/tlc_admin`](https://github.com/Deyems/tlc_admin) | `admin/` | private admin dashboard + outreach-day scanner | none (reads/writes both) |
+| [`Deyems/tlc_admin`](https://github.com/Deyems/tlc_admin) | `admin/` | private admin dashboard + outreach-day scanner | `admin_users`, `admin_sessions` (and reads/writes the other two) |
 
 ```
 registration ─┐
-orientation  ─┼──►  one Turso (SQLite) database:  registrations · participants · rate_limits
+orientation  ─┼──►  one Turso (SQLite) database:  registrations · participants · admin_users · admin_sessions · rate_limits
 admin        ─┘
 ```
 
@@ -42,7 +42,7 @@ turso db show tlc --url                # → TURSO_DATABASE_URL       (libsql://
 turso db tokens create tlc             # → TURSO_AUTH_TOKEN
 ```
 
-**The tables are created automatically on deploy.** In tlc_user and tlc_orientation, Vercel runs the `vercel-build` script instead of `build`: on a **Production** deploy it first runs `drizzle-kit migrate` against Turso (`scripts/vercel-migrate.mjs`), then `next build`. Each repo creates only its own table and keeps its own migration history (`__drizzle_migrations_registration` / `__drizzle_migrations_orientation`), so the order doesn't matter. If the variables are missing or a migration fails, the build fails and the previous deployment stays live. Preview builds skip the step. Leave **Build Command** at its default in Vercel (an override would bypass `vercel-build`). The admin owns no tables: deploy registration and orientation first.
+**The tables are created automatically on deploy.** In all three repos, Vercel runs the `vercel-build` script instead of `build`: on a **Production** deploy it first runs `drizzle-kit migrate` against Turso (`scripts/vercel-migrate.mjs`), then `next build`. Each repo creates only its own tables and keeps its own migration history (`__drizzle_migrations_registration` / `_orientation` / `_admin`), so the order doesn't matter. If the variables are missing or a migration fails, the build fails and the previous deployment stays live. Preview builds skip the step. Leave **Build Command** at its default in Vercel (an override would bypass `vercel-build`). The admin's pages also read the other two tables, so they work fully once all three have deployed.
 
 To run the migrations by hand instead (e.g. before the first deploy), from the workspace folder:
 
@@ -50,9 +50,12 @@ To run the migrations by hand instead (e.g. before the first deploy), from the w
 set -a; source registration/.env; set +a   # or export TURSO_DATABASE_URL=… TURSO_AUTH_TOKEN=…
 (cd registration && npm run db:migrate)
 (cd orientation && npm run db:migrate)
+(cd admin && npm run db:migrate)
 ```
 
 Close that terminal afterwards: anything run in it talks to the live database.
+
+**Keep local development on the local file.** Each app's `.env.local` should say `TURSO_DATABASE_URL=file:../tlc.db`; put production values only in Vercel (and, if you keep them on your laptop, in `.env`, which `.env.local` overrides). `npm run dev` refuses a remote database with a clear error, because new code would otherwise run against a production schema that is only migrated on deploy, and test submissions would land in live data. To use a remote database on purpose (for example a separate `tlc-preview` database), add `ALLOW_REMOTE_DB_IN_DEV=1`.
 
 `rate_limits` needs no migration; the apps create it on first use.
 
@@ -84,9 +87,11 @@ npm run hash-password          # asks for a password → prints scrypt:<salt>:<h
 openssl rand -base64 48        # → SESSION_SECRET
 ```
 
-- `ADMIN_USERS=you@tkp.org:scrypt:…:…` — full access (comma-separate several people).
-- `SCANNER_USERS=gate1@tkp.org:scrypt:…:…,gate2@…` — outreach-day volunteers. They can **only** open the Accreditation scanner, which shows a participant's name, unit and pass code (no emails, phones or registration data).
-- **Plain-text passwords are rejected on Vercel.**
+- `ADMIN_USERS=you@tkp.org:scrypt:…:…` — **owners**: full access, and the only accounts that can open the **Team** page. Keep this to one to three trusted people (comma-separate them). They can't be removed from inside the app, so the organisation can't be locked out.
+- Everyone else is added **in the app**, on the Team page (no redeploy): admins (everything except Team) and scanners. There is no fixed limit; 20 or more is fine.
+- `SCANNER_USERS=gate1@tkp.org:scrypt:…:…,gate2@…` (optional) — scanner accounts set in Vercel instead. Scanners can **only** open the Accreditation scanner, which shows a participant's name, unit and pass code (no emails, phones or registration data).
+- **Plain-text passwords are rejected on Vercel.** Passwords set on the Team page are always stored hashed.
+- **Sessions** last 4 hours from sign-in, at most 7 signed-in browsers per account (signing in on an 8th signs out the oldest). Change `SESSION_TTL_SECONDS` / `MAX_SESSIONS` in `src/lib/session.ts`.
 
 `ATTENDANCE_CODE` (orientation, optional): a word announced at the orientation venue, e.g. `GRACE26` (comma-separate several venues' codes). When set, people must enter it, so attendance can't be marked from home. The form is static, so **redeploy after changing it**.
 
@@ -111,9 +116,15 @@ Work through the test checklist in [PRODUCT.md](PRODUCT.md#7-test-checklist). Th
 - Admin: sign in, confirm both records appear (Registrations, Orientation; the attendee page links to the registration). Open **Accreditation** on a phone, allow the camera, scan the pass → "Accredited"; scan again → "Already accredited". Undo it, then delete the test records.
 - `curl -I https://<each-domain>` should show `strict-transport-security`, `x-frame-options: DENY` and `content-security-policy`.
 
+### Orientation-day checklist
+
+- Every attendee now needs a staff **Confirm** before their QR pass appears. Give each orientation staff member an **admin** account on the Team page and have them open **Confirm attendance** on their phones before doors open.
+- Put the orientation site's link (or a QR poster of it) at the entrance. People fill in the form, then show their "Waiting for confirmation" screen to a staff member, who confirms them; the QR appears on their phone within about 5 seconds.
+- The venue needs mobile data or Wi-Fi for both sides.
+
 ### Outreach-day checklist
 
-- Create a `SCANNER_USERS` account per gate/team; sign each phone in **that morning** (sessions last 8 hours).
+- Add a **scanner** account per gate or volunteer on the Team page (each account can be signed in on up to 7 phones); sign each phone in **that morning**. Sessions last **4 hours**, so plan for volunteers to sign in again mid-day, and keep an owner reachable to reset passwords.
 - The scanner needs mobile data or Wi-Fi; there is no offline mode. Keep the **Enter pass code** and **No QR? Search** boxes in mind for dead phones, cracked screens or forgotten passes.
 - Participants can recover their pass any time at `/find` (email + phone).
 
@@ -128,15 +139,16 @@ Yes, with the setup above. What the code already handles:
 | Same person registering twice | Live check + server check + unique index on `email` (always stored lower-cased; safe even when submissions race) |
 | Same person marking orientation attendance twice | Unique email; re-submitting with the same email **and** phone returns the original pass; a different phone is refused |
 | Bots / spam submissions | Vercel BotID on every public form's server actions, a hidden honeypot field, per-network rate limits |
-| Marking attendance without being at orientation | Optional venue code (`ATTENDANCE_CODE`) |
+| Marking attendance without being at orientation | No QR pass until an admin confirms the person is physically there; the scanner refuses unconfirmed passes; optional venue code (`ATTENDANCE_CODE`) |
 | Guessing someone's pass page | Pass URLs carry a 128-bit random token; pages are `noindex` and send `Referrer-Policy: no-referrer` |
 | Forging a QR pass | The QR holds a random 40-bit code that is only meaningful to the signed-in scanner, which shows the holder's name to check; each pass can be accredited once (atomic), repeat scans show who accredited it and when |
 | Recovering someone else's pass | `/find` needs both email and phone; rate-limited per network and per email; the same vague answer for "no such email" and "wrong phone" |
 | Volunteers seeing personal data | Scanner accounts can only open `/accredit`, enforced in the proxy and in every page, action and export |
+| An admin creating accounts for others | Only owners (`ADMIN_USERS` in Vercel) can open the Team page; every change is written to the logs as `[audit]` |
 | Using the email check to test lists of addresses | Rate-limited (60 / 10 min per network); when over the limit it reveals nothing |
-| Admin password guessing | Per-network and per-account limits (10 attempts / 15 min), BotID on sign-in, slow failures, constant-time comparison |
+| Admin password guessing | Per-network and per-account limits (10 attempts / 15 min), BotID on sign-in, slow failures; exactly one scrypt check per attempt whether or not the email exists, so timing doesn't reveal accounts |
 | Leaked environment variables exposing admin passwords | Passwords stored only as scrypt hashes; plain text refused on Vercel |
-| Stolen or forged admin sessions | `httpOnly` + `Secure` + `SameSite=Lax` cookie, HS256-signed, 8-hour expiry; every page, action and export re-verifies |
+| Stolen or forged admin sessions | `httpOnly` + `Secure` + `SameSite=Lax` cookie, HS256-signed, holding a random session id; the session row in `admin_sessions` is checked on every page, action and export, so sign-out, password resets and removed accounts take effect immediately; 4-hour expiry; at most 7 browsers per account |
 | Cross-site request forgery | Next.js server actions check Origin against Host; the cookie is `SameSite=Lax` |
 | Open redirect after login | The `next` parameter only accepts same-site paths |
 | Clickjacking, MIME sniffing, downgrade to HTTP | `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'`, `nosniff`, HSTS (2 years); camera allowed only on the admin's own origin |
@@ -150,7 +162,7 @@ Yes, with the setup above. What the code already handles:
 **Not covered by code — decide these as an organisation:**
 
 - **Data protection law.** The forms collect contact details and religious information ("born again"), which Nigeria's Data Protection Act 2023 (and GDPR for UK registrants) treats as *sensitive*. Publish a privacy notice, decide how long to keep the data (for example, delete or anonymise after TLC follow-up ends), and limit who gets admin accounts.
-- **Admin accounts are shared-secret logins** (no 2FA). Use long, unique passphrases and remove people when they leave the team; rotating `SESSION_SECRET` signs everyone out immediately.
+- **Admin accounts are password logins** (no 2FA). Use long, unique passphrases, and remove people on the Team page when they leave; that signs them out at once. Rotating `SESSION_SECRET` signs everyone out.
 - **One database token reaches everything.** Anyone with the Turso token can read all tables; keep it only in Vercel's environment variables, and rotate it (`turso db tokens invalidate tlc`, then update all three projects) if it ever leaks.
 - **A pass can be shown by someone else.** The scanner shows the holder's name; if that matters on the day, ask for a name or ID at the gate.
 - **Backups.** Turso keeps point-in-time history (length depends on plan). Also run `turso db shell tlc .dump > tlc-backup.sql` and export CSVs from the admin after each phase.
@@ -158,12 +170,13 @@ Yes, with the setup above. What the code already handles:
 
 ## Schema changes (the one thing separate repos make manual)
 
-Each table has one owner repo; the admin keeps **copies** of both schemas:
+Each table has one owner repo; the admin keeps **copies** of the other two schemas:
 
 | Table | Source of truth (owns migrations) | Copy in `tlc_admin` |
 |---|---|---|
 | `registrations` | `tlc_user` → `src/db/schema.ts` | `src/db/schema.ts` |
 | `participants` | `tlc_orientation` → `src/db/schema.ts` | `src/db/orientation-schema.ts` |
+| `admin_users`, `admin_sessions` | `tlc_admin` → `src/db/admin-schema.ts` | (it is the owner) |
 | `rate_limits` | none: created at runtime | `src/db/rate-limits.ts` (identical in all three) |
 
 `src/lib/protection.ts` and `src/db/rate-limits.ts` are identical across the three repos.
@@ -171,7 +184,7 @@ Each table has one owner repo; the admin keeps **copies** of both schemas:
 When a schema changes:
 
 ```bash
-# in the owner repo (registration/ or orientation/)
+# in the owner repo (registration/, orientation/, or admin/ for its own tables)
 #   edit src/db/schema.ts
 npm run db:generate                     # new SQL file in drizzle/ (commit it)
 git add -A && git commit -m "schema: …" && git push   # the production deploy applies it
@@ -180,4 +193,4 @@ git add -A && git commit -m "schema: …" && git push   # the production deploy 
 cd ../admin && git commit -am "schema: sync" && git push
 ```
 
-Deploy order for a schema change: **migrate the database first**, then deploy the apps. Locally you can keep using `npm run db:push`; it only touches the repo's own table.
+Deploy order for a schema change: the owner repo's production deploy migrates the database before it builds; deploy the admin copy after. Example: for the orientation confirmation step (`0001_confirm_attendance.sql`), push **tlc_orientation first** (its deploy adds `confirmed_at` / `confirmed_by` and marks existing attendees as confirmed), then **tlc_admin**. If the admin went live first, its orientation pages would fail until the orientation deploy finished. Locally you can keep using `npm run db:push`; it only touches the repo's own table.

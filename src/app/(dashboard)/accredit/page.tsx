@@ -10,7 +10,7 @@ export default async function AccreditPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Accreditation</h1>
         <p className="mt-1 text-sm text-muted">
-          Scan the QR pass participants got at orientation. Each pass can be accredited once.
+          Scan the QR pass participants got when staff confirmed them at orientation. Each pass can be accredited once.
         </p>
       </div>
       <Scanner initialCounts={counts} />

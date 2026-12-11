@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Produces a password hash for ADMIN_USERS, e.g.
+// Produces a password hash for ADMIN_USERS (owners) or SCANNER_USERS, e.g.
 //   ADMIN_USERS=ops@tkp.org:scrypt:Q2x...:a9F...
 // Usage: npm run hash-password   (you'll be asked for the password; it is not echoed
 // or stored in your shell history)

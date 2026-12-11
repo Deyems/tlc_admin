@@ -1,16 +1,60 @@
 import "server-only";
-import { scrypt as scryptCb, timingSafeEqual, type BinaryLike, type ScryptOptions } from "node:crypto";
-import { cookies } from "next/headers";
+import { randomBytes } from "node:crypto";
+import { and, desc, eq, gt, lte, ne, sql } from "drizzle-orm";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { homeFor, SESSION_COOKIE, SESSION_TTL_SECONDS, signSession, verifySession, type Role } from "./session";
+import { cache } from "react";
+import { db } from "@/db";
+import { adminSessions, adminUsers } from "@/db/admin-schema";
+import { envAccount, findAccount, normaliseEmail, recordSignIn } from "./accounts";
+import { burnPasswordCheck, verifyPassword } from "./passwords";
+import {
+  homeFor,
+  MAX_SESSIONS,
+  SESSION_COOKIE,
+  SESSION_ENDED_PATH,
+  SESSION_TTL_SECONDS,
+  signSession,
+  verifySession,
+  type Role,
+} from "./session";
 
-const scrypt = (password: BinaryLike, salt: BinaryLike, keylen: number, opts: ScryptOptions) =>
-  new Promise<Buffer>((resolve, reject) =>
-    scryptCb(password, salt, keylen, opts, (err, key) => (err ? reject(err) : resolve(key))),
-  );
+/** A signed-in person. `owner` = listed in ADMIN_USERS (may manage the team). */
+export type Session = { sub: string; role: Role; sid: string; owner: boolean };
 
-/** Must match scripts/hash-password.mjs */
-export const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 } as const;
+/**
+ * Reads the cookie and checks the session row: it must exist, be unexpired,
+ * and its account must still exist with the same role. Cached per request,
+ * so the layout, page and actions share one database lookup.
+ */
+const readSession = cache(async (): Promise<{ session: Session | null; hadToken: boolean }> => {
+  const token = await verifySession((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!token) return { session: null, hadToken: false };
+
+  const [row] = await db
+    .select({ email: adminSessions.email, role: adminSessions.role, expiresAt: adminSessions.expiresAt, teamRole: adminUsers.role })
+    .from(adminSessions)
+    .leftJoin(adminUsers, eq(adminUsers.email, adminSessions.email))
+    .where(eq(adminSessions.id, token.sid))
+    .limit(1);
+
+  const env = envAccount(token.sub);
+  const accountRole = env ? env.role : row?.teamRole;
+  const valid = row && row.email === token.sub && row.role === token.role && row.expiresAt > new Date() && accountRole === token.role;
+  if (!valid) return { session: null, hadToken: true };
+  return { session: { sub: token.sub, role: token.role, sid: token.sid, owner: env?.source === "owner" }, hadToken: true };
+});
+
+export async function getSession() {
+  return (await readSession()).session;
+}
+
+/** Not signed in → sign-in page; signed out elsewhere or expired → clear the cookie first. */
+async function requireSession() {
+  const { session, hadToken } = await readSession();
+  if (!session) redirect(hadToken ? SESSION_ENDED_PATH : "/login");
+  return session;
+}
 
 /**
  * Authoritative check for admin-only pages, actions and route handlers.
@@ -18,22 +62,21 @@ export const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 } as const;
  * to the Accreditation page.
  */
 export async function requireAdmin() {
-  const session = await getSession();
-  if (!session) redirect("/login");
+  const session = await requireSession();
   if (session.role !== "admin") redirect(homeFor(session.role));
   return session;
 }
 
 /** Any signed-in account (admin or scanner): used by the Accreditation page and its actions. */
 export async function requireStaff() {
-  const session = await getSession();
-  if (!session) redirect("/login");
-  return session;
+  return requireSession();
 }
 
-export async function getSession() {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return verifySession(token);
+/** Owners only (ADMIN_USERS): the Team page and its actions. */
+export async function requireOwner() {
+  const session = await requireAdmin();
+  if (!session.owner) redirect("/");
+  return session;
 }
 
 /** The session only if it is an admin's (for route handlers that answer 401 instead of redirecting). */
@@ -42,67 +85,78 @@ export async function getAdmin() {
   return session?.role === "admin" ? session : null;
 }
 
-function safeEqual(a: Buffer, b: Buffer) {
-  // Compare against itself when lengths differ so timing doesn't leak the length.
-  return a.length === b.length ? timingSafeEqual(a, b) : (timingSafeEqual(a, a), false);
+/**
+ * Returns the account's role when the email and password match, otherwise null.
+ * Exactly one password check runs whether or not the email exists, so neither
+ * the answer nor the response time reveals which emails have accounts.
+ */
+export async function checkCredentials(email: string, password: string): Promise<Role | null> {
+  const account = await findAccount(email);
+  if (!account) {
+    await burnPasswordCheck(password);
+    return null;
+  }
+  return (await verifyPassword(account.secret, password)) ? account.role : null;
 }
 
-type Account = { email: string; secret: string; role: Role };
+/** "Chrome on macOS", from the User-Agent header. Only this label is stored. */
+function describeBrowser(ua: string) {
+  const browser = /Edg\//.test(ua)
+    ? "Edge"
+    : /OPR\/|Opera/.test(ua)
+      ? "Opera"
+      : /Firefox\//.test(ua)
+        ? "Firefox"
+        : /Chrome\//.test(ua)
+          ? "Chrome"
+          : /Safari\//.test(ua)
+            ? "Safari"
+            : "Browser";
+  const os = /iPhone|iPad|iPod/.test(ua)
+    ? "iPhone/iPad"
+    : /Android/.test(ua)
+      ? "Android"
+      : /Mac OS X|Macintosh/.test(ua)
+        ? "macOS"
+        : /Windows/.test(ua)
+          ? "Windows"
+          : /Linux|CrOS/.test(ua)
+            ? "Linux"
+            : "unknown device";
+  return `${browser} on ${os}`;
+}
 
 /**
- * ADMIN_USERS and SCANNER_USERS: comma-separated "email:secret" entries. The secret is either
- *   scrypt:<salt>:<hash>   (produced by `npm run hash-password`)  ← required on Vercel
- *   <plain password>       (allowed only for local development)
- * SCANNER_USERS are outreach-day volunteers who may only use the Accreditation page.
+ * Signs the person in on this browser: a new session row (4 hours), the signed
+ * cookie, then at most MAX_SESSIONS rows kept for the account (oldest removed).
  */
-function parseAccounts(value: string | undefined, role: Role): Account[] {
-  return (value ?? "")
-    .split(",")
-    .map((pair) => pair.trim())
-    .filter(Boolean)
-    .map((pair) => {
-      const i = pair.indexOf(":");
-      return { email: pair.slice(0, i).trim().toLowerCase(), secret: pair.slice(i + 1).trim(), role };
-    })
-    .filter((u) => u.email && u.secret);
-}
+export async function startSession(rawEmail: string, role: Role) {
+  const email = normaliseEmail(rawEmail);
+  const sid = randomBytes(24).toString("base64url");
+  const now = new Date();
+  const userAgent = describeBrowser((await headers()).get("user-agent") ?? "");
 
-function accounts(): Account[] {
-  // Admins first: if an email is in both lists, the admin role wins.
-  return [...parseAccounts(process.env.ADMIN_USERS, "admin"), ...parseAccounts(process.env.SCANNER_USERS, "scanner")];
-}
+  await db.insert(adminSessions).values({
+    id: sid,
+    email,
+    role,
+    createdAt: now,
+    expiresAt: new Date(now.getTime() + SESSION_TTL_SECONDS * 1000),
+    userAgent,
+  });
+  // Expired rows (everyone's), then this account's sessions beyond the newest MAX_SESSIONS.
+  await db.batch([
+    db.delete(adminSessions).where(lte(adminSessions.expiresAt, now)),
+    db.delete(adminSessions).where(
+      and(
+        eq(adminSessions.email, email),
+        sql`${adminSessions.id} not in (select ${adminSessions.id} from ${adminSessions} where ${adminSessions.email} = ${email} order by ${adminSessions.createdAt} desc limit ${MAX_SESSIONS})`,
+      ),
+    ),
+  ]);
+  await recordSignIn(email);
 
-async function matches(secret: string, password: string): Promise<boolean> {
-  if (secret.startsWith("scrypt:")) {
-    const [, salt, hash] = secret.split(":");
-    if (!salt || !hash) return false;
-    const expected = Buffer.from(hash, "base64url");
-    const actual = await scrypt(password, Buffer.from(salt, "base64url"), expected.length, SCRYPT);
-    return safeEqual(actual, expected);
-  }
-  if (process.env.VERCEL === "1") {
-    console.error("ADMIN_USERS/SCANNER_USERS contain a plain-text password; only scrypt hashes are accepted on Vercel.");
-    return false;
-  }
-  return safeEqual(Buffer.from(secret), Buffer.from(password));
-}
-
-/** Returns the account's role when the email and password match, otherwise null. */
-export async function checkCredentials(email: string, password: string): Promise<Role | null> {
-  const wanted = Buffer.from(email.trim().toLowerCase());
-  let role: Role | null = null;
-  // Check every entry so response time doesn't reveal which emails exist.
-  for (const u of accounts()) {
-    const emailMatch = safeEqual(Buffer.from(u.email), wanted);
-    const passwordMatch = await matches(u.secret, password);
-    if (emailMatch && passwordMatch && !role) role = u.role;
-  }
-  return role;
-}
-
-export async function startSession(email: string, role: Role) {
-  const token = await signSession(email.trim().toLowerCase(), role);
-  (await cookies()).set(SESSION_COOKIE, token, {
+  (await cookies()).set(SESSION_COOKIE, await signSession(email, role, sid), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -111,6 +165,33 @@ export async function startSession(email: string, role: Role) {
   });
 }
 
+/** Signs out this browser. */
 export async function endSession() {
+  const token = await verifySession((await cookies()).get(SESSION_COOKIE)?.value);
+  if (token) await db.delete(adminSessions).where(eq(adminSessions.id, token.sid));
   (await cookies()).delete(SESSION_COOKIE);
+}
+
+/** The person's active sessions, newest first (for the Account page). */
+export async function listSessions(email: string) {
+  return db
+    .select({ id: adminSessions.id, createdAt: adminSessions.createdAt, expiresAt: adminSessions.expiresAt, userAgent: adminSessions.userAgent })
+    .from(adminSessions)
+    .where(and(eq(adminSessions.email, normaliseEmail(email)), gt(adminSessions.expiresAt, new Date())))
+    .orderBy(desc(adminSessions.createdAt));
+}
+
+/** Signs out one of the person's own sessions (scoped to their email). */
+export async function endSessionById(email: string, sid: string) {
+  await db.delete(adminSessions).where(and(eq(adminSessions.id, sid), eq(adminSessions.email, normaliseEmail(email))));
+}
+
+/** Signs out every session of the account except `keepSid` (if given). */
+export async function endAllSessions(email: string, keepSid?: string) {
+  const forAccount = eq(adminSessions.email, normaliseEmail(email));
+  const res = await db
+    .delete(adminSessions)
+    .where(keepSid ? and(forAccount, ne(adminSessions.id, keepSid)) : forAccount)
+    .returning({ id: adminSessions.id });
+  return res.length;
 }

@@ -37,13 +37,14 @@ export default function DashboardLayout({ children }: LayoutProps<"/">) {
   );
 }
 
-/** Links for the signed-in role (scanners only see Accreditation). */
+/** Links for the signed-in role (scanners only see Accreditation; owners also see Team). */
 async function Nav() {
   const session = await getSession();
-  return session ? <NavLinks role={session.role} /> : <NavLinksFallback />;
+  return session ? <NavLinks role={session.role} owner={session.owner} /> : <NavLinksFallback />;
 }
 
 async function RoleLabel() {
   const session = await getSession();
-  return <p className="text-xs text-muted">{session?.role === "scanner" ? "Accreditation" : "Admin"}</p>;
+  const label = session?.role === "scanner" ? "Accreditation" : session?.owner ? "Owner" : "Admin";
+  return <p className="text-xs text-muted">{label}</p>;
 }

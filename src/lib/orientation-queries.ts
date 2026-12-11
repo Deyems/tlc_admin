@@ -6,12 +6,15 @@ const p = orientationSchema.participants;
 export type Participant = orientationSchema.Participant;
 
 /** SQLite expression: a millisecond timestamp column as a Lagos (UTC+1) date/time string. */
-const lagos = (col: typeof p.createdAt | typeof p.accreditedAt, format: string) =>
+const lagos = (col: typeof p.createdAt | typeof p.accreditedAt | typeof p.confirmedAt, format: string) =>
   sql<string>`strftime(${format}, ${col} / 1000, 'unixepoch', '+1 hour')`;
 
 export const NO_UNIT = "No preference";
 
 // ---------------- Overview ----------------
+
+/** Confirmed by orientation staff: the people with a QR pass, expected on outreach day. */
+const isConfirmed = isNotNull(p.confirmedAt);
 
 export async function getOrientationStats() {
   const day = lagos(p.createdAt, "%Y-%m-%d");
@@ -19,20 +22,27 @@ export async function getOrientationStats() {
   const [[totals], units, days, hours] = await Promise.all([
     odb
       .select({
-        total: sql<number>`count(*)`,
+        submitted: sql<number>`count(*)`,
+        confirmed: sql<number>`count(${p.confirmedAt})`,
         accredited: sql<number>`count(${p.accreditedAt})`,
       })
       .from(p),
     odb
       .select({ unit: p.unit, n: count() })
       .from(p)
+      .where(isConfirmed)
       .groupBy(p.unit)
       .orderBy(desc(count())),
     odb.select({ day, n: count() }).from(p).groupBy(day).orderBy(day),
     odb.select({ hour, n: count() }).from(p).where(isNotNull(p.accreditedAt)).groupBy(hour).orderBy(hour),
   ]);
+  const submitted = Number(totals?.submitted ?? 0);
+  const confirmed = Number(totals?.confirmed ?? 0);
   return {
-    total: Number(totals?.total ?? 0),
+    submitted,
+    /** Waiting for staff to confirm they were at orientation (no QR yet). */
+    awaiting: submitted - confirmed,
+    confirmed,
     accredited: Number(totals?.accredited ?? 0),
     units: units.map((u) => ({ label: u.unit ?? NO_UNIT, value: Number(u.n) })),
     days: days.map((d) => ({ date: d.day, value: Number(d.n) })),
@@ -48,7 +58,11 @@ export async function getUnitOptions() {
 // ---------------- List / search ----------------
 
 export type ParticipantFilters = { q?: string; unit?: string; status?: string; day?: string };
-export const STATUS = { accredited: "Accredited", pending: "Not yet accredited" } as const;
+export const STATUS = {
+  awaiting: "Awaiting confirmation",
+  confirmed: "Confirmed, not yet accredited",
+  accredited: "Accredited",
+} as const;
 export const PAGE_SIZE = 25;
 
 /** LIKE pattern with %, _ and \ escaped (paired with ESCAPE '\'). */
@@ -74,8 +88,9 @@ function listWhere(f: ParticipantFilters) {
   if (f.q?.trim()) c.push(searchCondition(f.q));
   if (f.unit === NO_UNIT) c.push(isNull(p.unit));
   else if (f.unit) c.push(eq(p.unit, f.unit));
+  if (f.status === "awaiting") c.push(isNull(p.confirmedAt));
+  if (f.status === "confirmed") c.push(isConfirmed, isNull(p.accreditedAt));
   if (f.status === "accredited") c.push(isNotNull(p.accreditedAt));
-  if (f.status === "pending") c.push(isNull(p.accreditedAt));
   if (f.day && /^\d{4}-\d{2}-\d{2}$/.test(f.day)) c.push(sql`${lagos(p.createdAt, "%Y-%m-%d")} = ${f.day}`);
   return c.length ? and(...c) : undefined;
 }
@@ -109,6 +124,58 @@ export async function deleteParticipant(id: string) {
   await odb.delete(p).where(eq(p.id, id));
 }
 
+// ---------------- Confirming orientation attendance ----------------
+
+export type ConfirmOutcome = { status: "confirmed" | "already"; participant: Participant } | { status: "not_found" };
+
+/** Marks the person as physically present at orientation, which issues their QR pass. First click wins. */
+export async function confirmAttendance(id: string, by: string): Promise<ConfirmOutcome> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { status: "not_found" };
+  const [updated] = await odb
+    .update(p)
+    .set({ confirmedAt: new Date(), confirmedBy: by })
+    .where(and(eq(p.id, id), isNull(p.confirmedAt)))
+    .returning();
+  if (updated) return { status: "confirmed", participant: updated };
+  const existing = await getParticipant(id);
+  return existing ? { status: "already", participant: existing } : { status: "not_found" };
+}
+
+/**
+ * Takes a confirmation back (e.g. confirmed the wrong person). Not allowed once
+ * the person has been accredited on outreach day.
+ */
+export async function undoConfirmation(id: string): Promise<"undone" | "accredited" | "not_found"> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return "not_found";
+  const [updated] = await odb
+    .update(p)
+    .set({ confirmedAt: null, confirmedBy: null })
+    .where(and(eq(p.id, id), isNull(p.accreditedAt)))
+    .returning({ id: p.id });
+  if (updated) return "undone";
+  return (await getParticipant(id)) ? "accredited" : "not_found";
+}
+
+/** The confirmation queue: people waiting, newest first, optionally searched. */
+export async function listAwaiting(q?: string, limit = 50) {
+  const where = q?.trim() ? and(isNull(p.confirmedAt), searchCondition(q)) : isNull(p.confirmedAt);
+  const [rows, [{ n }]] = await Promise.all([
+    odb.select().from(p).where(where).orderBy(desc(p.createdAt)).limit(limit),
+    odb.select({ n: count() }).from(p).where(isNull(p.confirmedAt)),
+  ]);
+  return { rows, waiting: Number(n) };
+}
+
+/** Most recent confirmations, so a mis-tap can be undone from the queue. */
+export async function recentConfirmations(limit = 8) {
+  return odb
+    .select()
+    .from(p)
+    .where(and(isConfirmed, sql`${p.confirmedBy} <> 'before-confirmation-step'`))
+    .orderBy(desc(p.confirmedAt))
+    .limit(limit);
+}
+
 // ---------------- Accreditation ----------------
 
 /**
@@ -128,9 +195,13 @@ export function normalisePassCode(raw: string): string | null {
 export type AccreditOutcome =
   | { status: "accredited"; participant: Participant }
   | { status: "already"; participant: Participant }
+  | { status: "not_confirmed"; participant: Participant }
   | { status: "not_found"; code: string };
 
-/** Atomically accredits a pass (first scan wins); repeated scans report "already". */
+/**
+ * Atomically accredits a pass (first scan wins); repeated scans report "already".
+ * Only passes confirmed at orientation can be accredited.
+ */
 export async function accreditByCode(rawCode: string, by: string): Promise<AccreditOutcome> {
   const code = normalisePassCode(rawCode);
   if (!code) return { status: "not_found", code: rawCode.trim().slice(0, 40) };
@@ -146,11 +217,12 @@ async function accreditWhere(match: SQL, by: string, code: string): Promise<Accr
   const [updated] = await odb
     .update(p)
     .set({ accreditedAt: new Date(), accreditedBy: by })
-    .where(and(match, isNull(p.accreditedAt)))
+    .where(and(match, isConfirmed, isNull(p.accreditedAt)))
     .returning();
   if (updated) return { status: "accredited", participant: updated };
   const [existing] = await odb.select().from(p).where(match).limit(1);
-  return existing ? { status: "already", participant: existing } : { status: "not_found", code };
+  if (!existing) return { status: "not_found", code };
+  return existing.confirmedAt ? { status: "already", participant: existing } : { status: "not_confirmed", participant: existing };
 }
 
 export async function undoAccreditation(id: string) {
@@ -158,12 +230,16 @@ export async function undoAccreditation(id: string) {
   await odb.update(p).set({ accreditedAt: null, accreditedBy: null }).where(eq(p.id, id));
 }
 
+/** Accredited out of everyone confirmed at orientation. */
 export async function accreditationCounts() {
-  const [row] = await odb.select({ total: sql<number>`count(*)`, accredited: sql<number>`count(${p.accreditedAt})` }).from(p);
+  const [row] = await odb
+    .select({ total: sql<number>`count(*)`, accredited: sql<number>`count(${p.accreditedAt})` })
+    .from(p)
+    .where(isConfirmed);
   return { total: Number(row?.total ?? 0), accredited: Number(row?.accredited ?? 0) };
 }
 
-/** Quick lookup for people without their QR: name, phone, email or code. */
+/** Quick lookup for people without their QR: name, phone, email or code (unconfirmed people included, flagged). */
 export async function searchForAccreditation(q: string) {
   if (q.trim().length < 2) return [];
   return odb.select().from(p).where(searchCondition(q)).orderBy(p.fullName).limit(8);

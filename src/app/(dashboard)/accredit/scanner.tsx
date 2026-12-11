@@ -5,6 +5,7 @@ import {
   Camera,
   CameraOff,
   CircleX,
+  Hourglass,
   Keyboard,
   LoaderCircle,
   ScanLine,
@@ -302,6 +303,24 @@ function ResultPanel({ result, onUndo }: { result: Shown | null; onUndo: (p: Pas
         </p>
       </>
     );
+  } else if (result.status === "not_confirmed") {
+    tone = "border-[#c22d2e]/40 bg-[#c22d2e]/8 dark:border-[#f07a7b]/40 dark:bg-[#f07a7b]/10";
+    const p = result.participant;
+    body = (
+      <>
+        <p className="flex items-center gap-2 text-sm font-semibold text-[#c22d2e] dark:text-[#f07a7b]">
+          <Hourglass className="size-5" aria-hidden /> Not confirmed at orientation
+        </p>
+        <div className="mt-2">
+          <p className="text-xl font-semibold tracking-tight">{p.fullName}</p>
+          <p className="mt-0.5 text-sm text-muted">{p.unit ?? "No unit preference"}</p>
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          They filled in the orientation form, but no staff member confirmed they attended, so they have no valid pass. Refer
+          them to the planning team.
+        </p>
+      </>
+    );
   } else if (result.status === "not_found") {
     tone = "border-[#c22d2e]/40 bg-[#c22d2e]/8 dark:border-[#f07a7b]/40 dark:bg-[#f07a7b]/10";
     body = (
@@ -461,10 +480,20 @@ function SearchCard({
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{r.fullName}</p>
                 <p className="truncate text-xs text-muted">
-                  {r.unit ?? "No preference"} · <span className="font-mono">{r.code}</span>
+                  {r.unit ?? "No preference"}
+                  {r.confirmed && (
+                    <>
+                      {" "}
+                      · <span className="font-mono">{r.code}</span>
+                    </>
+                  )}
                 </p>
               </div>
-              {r.accreditedAt ? (
+              {!r.confirmed ? (
+                <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#c22d2e] dark:text-[#f07a7b]">
+                  <Hourglass className="size-3.5" aria-hidden /> Not confirmed
+                </span>
+              ) : r.accreditedAt ? (
                 <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
                   <BadgeCheck className="size-3.5" aria-hidden /> {fmtTime(r.accreditedAt)}
                 </span>
