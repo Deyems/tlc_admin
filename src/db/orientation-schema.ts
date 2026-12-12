@@ -34,6 +34,12 @@ export const participants = sqliteTable(
     /** Set when the participant is scanned/accredited on TLC outreach day. */
     accreditedAt: integer("accredited_at", { mode: "timestamp_ms" }),
     accreditedBy: text("accredited_by"),
+    /**
+     * Data protection (NDPA 2023): when the person ticked the consent box and which
+     * privacy notice version it was. Null = marked attendance before the notice existed.
+     */
+    consentedAt: integer("consented_at", { mode: "timestamp_ms" }),
+    privacyNoticeVersion: text("privacy_notice_version"),
   },
   (t) => [
     index("participants_created_at_idx").on(t.createdAt),

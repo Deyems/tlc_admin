@@ -150,7 +150,7 @@ export const INVOLVEMENT = {
   vehicle: { label: "Vehicle available", col: r.vehicleAvailable },
   counsellor: { label: "Counsellor", col: r.counsellor },
   followUp: { label: "Follow-up", col: r.followUp },
-  moreInfo: { label: "Wants TKP info", col: r.moreInfoTkp },
+  moreInfo: { label: "Wants TKP updates", col: r.moreInfoTkp },
   financial: { label: "Financial pledge", col: r.financialSupport },
 } as const;
 

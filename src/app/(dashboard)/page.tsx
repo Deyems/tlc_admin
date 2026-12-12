@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { ArrowRight, Download } from "lucide-react";
+import { ArrowRight, Download, TriangleAlert } from "lucide-react";
 import { BarList, Card, fmt, SplitList, StatTile } from "@/components/charts";
 import { FilterForm, FilterSelect } from "@/components/filter-form";
 import { TimeSeries } from "@/components/time-series";
 import { requireAdmin } from "@/lib/auth";
 import { getDashboard, getFilterOptions, RANGES, type RangeKey } from "@/lib/queries";
+import { retentionPassed } from "@/lib/retention";
 
 const RANGE_LABELS: Record<RangeKey, string> = { "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" };
 const CURRENCY_LABEL: Record<string, string> = { NGN: "₦", GHS: "GH₵", USD: "$", XOF: "CFA " };
@@ -13,7 +14,7 @@ const one = (v: string | string[] | undefined) => (typeof v === "string" && v ? 
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}% of registrants` : "—");
 
 export default async function OverviewPage({ searchParams }: PageProps<"/">) {
-  await requireAdmin();
+  const session = await requireAdmin();
   const sp = await searchParams;
   const range = (one(sp.range) && one(sp.range)! in RANGES ? one(sp.range) : "all") as RangeKey;
   const filters = { range, center: one(sp.center), country: one(sp.country) };
@@ -48,6 +49,19 @@ export default async function OverviewPage({ searchParams }: PageProps<"/">) {
           <FilterSelect name="country" label="Country" value={filters.country} allLabel="All countries" options={options.countries} />
         </FilterForm>
       </div>
+
+      {session.owner && retentionPassed() && (
+        <p role="status" className="mt-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            The data retention date has passed. The privacy notice promises TLC 2026 data is deleted by then:{" "}
+            <Link href="/privacy" className="font-medium underline underline-offset-2">
+              go to Privacy
+            </Link>
+            .
+          </span>
+        </p>
+      )}
 
       <section className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatTile

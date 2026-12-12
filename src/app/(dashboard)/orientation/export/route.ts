@@ -13,6 +13,8 @@ const COLUMNS = [
   ["confirmedBy", "Confirmed by"],
   ["accreditedAt", "Accredited at (UTC)"],
   ["accreditedBy", "Accredited by"],
+  ["consentedAt", "Agreed to privacy notice (UTC)"],
+  ["privacyNoticeVersion", "Privacy notice version"],
 ] as const;
 
 function cell(v: unknown): string {
@@ -24,13 +26,16 @@ function cell(v: unknown): string {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await getAdmin())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const admin = await getAdmin();
+  if (!admin) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const sp = request.nextUrl.searchParams;
   const pick = (k: string) => sp.get(k) || undefined;
   const filters: ParticipantFilters = { q: pick("q"), unit: pick("unit"), status: pick("status"), day: pick("day") };
 
   const rows = await exportParticipants(filters);
+  // Exports are copies of personal data leaving the system: keep a trail of who took them.
+  console.info(`[audit] ${admin.sub} exported ${rows.length} orientation attendee(s) to CSV`);
   const lines = [
     COLUMNS.map(([, h]) => cell(h)).join(","),
     // An unconfirmed person has no pass yet: leave the code out so it can't be used.

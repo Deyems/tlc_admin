@@ -8,6 +8,7 @@ import { getParticipant } from "@/lib/orientation-queries";
 import { ParticipantActions } from "./participant-actions";
 
 const dateFmt = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: "Africa/Lagos" });
+const shortFmt = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" });
 
 /** The same person's TLC 2026 registration (PostgreSQL), matched by email. Null if none or unreachable. */
 async function findRegistration(email: string) {
@@ -20,7 +21,7 @@ async function findRegistration(email: string) {
       .limit(1);
     return row ?? null;
   } catch (err) {
-    console.error("registration lookup failed", err);
+    console.error("registration lookup failed", err instanceof Error ? err.message.split("\nparams:")[0] : err);
     return null;
   }
 }
@@ -64,7 +65,20 @@ export default async function OrientationAttendee({ params }: PageProps<"/orient
             <Item label="Phone" value={p.phone} />
             <Item label="Preferred unit" value={p.unit ?? "No preference"} />
             <Item label="Pass code" value={p.confirmedAt ? p.code : "Issued when attendance is confirmed"} mono={!!p.confirmedAt} />
+            <Item
+              label="Privacy notice"
+              value={
+                p.consentedAt
+                  ? `Agreed ${shortFmt.format(p.consentedAt)}${p.privacyNoticeVersion ? ` (version ${p.privacyNoticeVersion})` : ""}`
+                  : "No record: submitted before the privacy notice"
+              }
+            />
           </dl>
+          <p className="border-t border-line px-4 py-2.5 text-sm">
+            <Link href={`/privacy?email=${encodeURIComponent(p.email)}`} className="text-muted underline decoration-line underline-offset-2 hover:text-fg">
+              Privacy request for this person (copy or delete everything)
+            </Link>
+          </p>
         </section>
 
         <section className="card overflow-hidden">

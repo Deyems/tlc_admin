@@ -1,6 +1,6 @@
 # Deploying TLC 2026 to Vercel
 
-_This file is identical in `tlc_user` (registration), `tlc_orientation` (orientation) and `tlc_admin` (admin). Edit all three if you change it. What each app does is described in [PRODUCT.md](PRODUCT.md)._
+_This file is identical in `tlc_user` (registration), `tlc_orientation` (orientation) and `tlc_admin` (admin). Edit all three if you change it. What each app does is described in [PRODUCT.md](PRODUCT.md); privacy, consent and retention (NDPA 2023) in [DATA-PROTECTION.md](DATA-PROTECTION.md)._
 
 The system is three Git repositories, each deployed as its own Vercel project, sharing **one free SQLite database on Turso**:
 
@@ -42,7 +42,7 @@ turso db show tlc --url                # → TURSO_DATABASE_URL       (libsql://
 turso db tokens create tlc             # → TURSO_AUTH_TOKEN
 ```
 
-**The tables are created automatically on deploy.** In all three repos, Vercel runs the `vercel-build` script instead of `build`: on a **Production** deploy it first runs `drizzle-kit migrate` against Turso (`scripts/vercel-migrate.mjs`), then `next build`. Each repo creates only its own tables and keeps its own migration history (`__drizzle_migrations_registration` / `_orientation` / `_admin`), so the order doesn't matter. If the variables are missing or a migration fails, the build fails and the previous deployment stays live. Preview builds skip the step. Leave **Build Command** at its default in Vercel (an override would bypass `vercel-build`). The admin's pages also read the other two tables, so they work fully once all three have deployed.
+**The tables are created automatically on deploy.** In all three repos, Vercel runs the `vercel-build` script instead of `build`: on a **Production** deploy it first runs `drizzle-kit migrate` against Turso (`scripts/vercel-migrate.mjs`), then `next build`. Each repo creates only its own tables and keeps its own migration history (`__drizzle_migrations_registration` / `_orientation` / `_admin`), so the order doesn't matter. If the variables are missing or a migration fails, the build fails and the previous deployment stays live. The registration and orientation builds also **fail without `PRIVACY_CONTACT_EMAIL`**, because their public privacy notice must name a contact (see DATA-PROTECTION.md). Preview builds skip the step. Leave **Build Command** at its default in Vercel (an override would bypass `vercel-build`). The admin's pages also read the other two tables, so they work fully once all three have deployed.
 
 To run the migrations by hand instead (e.g. before the first deploy), from the workspace folder:
 
@@ -74,8 +74,8 @@ Vercel → Add New → Project → import each repository. Leave Root Directory 
 
 | | `tlc_user` | `tlc_orientation` | `tlc_admin` |
 |---|---|---|---|
-| Required env vars | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` · `ADMIN_USERS` · `SESSION_SECRET` |
-| Optional | `REGISTRATION_CLOSES_AT` | `ATTENDANCE_CODE` | `SCANNER_USERS` |
+| Required env vars | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` · `PRIVACY_CONTACT_EMAIL` | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` · `PRIVACY_CONTACT_EMAIL` | `TURSO_DATABASE_URL` · `TURSO_AUTH_TOKEN` · `ADMIN_USERS` · `SESSION_SECRET` |
+| Optional | `REGISTRATION_CLOSES_AT` · `PRIVACY_POSTAL_ADDRESS` · `DATA_RETENTION_UNTIL` | `ATTENDANCE_CODE` · `PRIVACY_POSTAL_ADDRESS` · `DATA_RETENTION_UNTIL` | `SCANNER_USERS` · `DATA_RETENTION_UNTIL` |
 
 The database URL and token are **the same in all three projects**. For least privilege you can create a separate token per project (`turso db tokens create tlc` again) and revoke one without affecting the others.
 
@@ -92,6 +92,13 @@ openssl rand -base64 48        # → SESSION_SECRET
 - `SCANNER_USERS=gate1@tkp.org:scrypt:…:…,gate2@…` (optional) — scanner accounts set in Vercel instead. Scanners can **only** open the Accreditation scanner, which shows a participant's name, unit and pass code (no emails, phones or registration data).
 - **Plain-text passwords are rejected on Vercel.** Passwords set on the Team page are always stored hashed.
 - **Sessions** last 4 hours from sign-in, at most 7 signed-in browsers per account (signing in on an 8th signs out the oldest). Change `SESSION_TTL_SECONDS` / `MAX_SESSIONS` in `src/lib/session.ts`.
+
+Privacy settings (details in [DATA-PROTECTION.md §6](DATA-PROTECTION.md#6-settings)):
+
+- `PRIVACY_CONTACT_EMAIL` (registration and orientation, **required on Production**): the monitored inbox for privacy questions and requests, shown on `/privacy`.
+- `PRIVACY_POSTAL_ADDRESS` (optional): shown on `/privacy` too.
+- `DATA_RETENTION_UNTIL` (optional, `YYYY-MM-DD`, default `2027-06-30`): the date by which TLC 2026 personal data is deleted. Set the **same value in all three projects**: the notice promises it and the admin's Privacy page enforces it.
+- These are read when the pages are built, so **redeploy after changing them**.
 
 `ATTENDANCE_CODE` (orientation, optional): a word announced at the orientation venue, e.g. `GRACE26` (comma-separate several venues' codes). When set, people must enter it, so attendance can't be marked from home. The form is static, so **redeploy after changing it**.
 
@@ -111,6 +118,7 @@ Give each project its own domain, e.g. `register.touchinglivesatchristmas.com`, 
 
 Work through the test checklist in [PRODUCT.md](PRODUCT.md#7-test-checklist). The quick version:
 
+- Privacy: open `/privacy` on both public sites; check the contact email and the deletion date.
 - Registration: register once with a real email, then try the same email again — you should see "already registered".
 - Orientation: mark attendance on your phone; you land on your QR pass. Submit again with the same email and phone — you get the same pass back. Try `/find`.
 - Admin: sign in, confirm both records appear (Registrations, Orientation; the attendee page links to the registration). Open **Accreditation** on a phone, allow the camera, scan the pass → "Accredited"; scan again → "Already accredited". Undo it, then delete the test records.
@@ -158,10 +166,20 @@ Yes, with the setup above. What the code already handles:
 | Fake sample data in production | Both seed scripts refuse anything but a local `file:` database |
 | One app damaging another's tables | Each repo's drizzle-kit is limited to its own table (`tablesFilter`) with its own migration history |
 | Database connections exhausted under load | Turso is reached over stateless HTTP: there are no connection pools to exhaust |
+| Collecting data without telling people or getting consent | `/privacy` on both public sites; required, unticked consent boxes, recorded with time and notice version; a parent/guardian's agreement for under-18s; production builds fail without a privacy contact |
+| Personal data leaking into logs | Database errors include the values being written; the public apps log only the error's first line (`src/lib/log.ts`). Admin `[audit]` lines name staff and record ids/counts, not participants |
+| Keeping data forever | `DATA_RETENTION_UNTIL`; after it, owners are reminded and can delete all registrations and attendees (admin → Privacy). Expired sessions and old rate-limit rows are cleaned up automatically |
+| Answering people's requests | Admin → Privacy: find by email, download a JSON copy, delete everything for that person |
 
 **Not covered by code — decide these as an organisation:**
 
-- **Data protection law.** The forms collect contact details and religious information ("born again"), which Nigeria's Data Protection Act 2023 (and GDPR for UK registrants) treats as *sensitive*. Publish a privacy notice, decide how long to keep the data (for example, delete or anonymise after TLC follow-up ends), and limit who gets admin accounts.
+- **Data protection law (NDPA 2023).** The app side is built: notice, consent, under-18s, people's requests and retention. The organisation's side is a checklist in [DATA-PROTECTION.md §4](DATA-PROTECTION.md#4-what-tkp-must-do-not-code):
+  - a privacy inbox and a named responsible person;
+  - checking NDPC registration;
+  - a DPIA and processor agreements;
+  - export rules and a team briefing;
+  - contacting people who registered before the notice, and calling under-18s' guardians;
+  - a breach plan (NDPC within 72 hours).
 - **Admin accounts are password logins** (no 2FA). Use long, unique passphrases, and remove people on the Team page when they leave; that signs them out at once. Rotating `SESSION_SECRET` signs everyone out.
 - **One database token reaches everything.** Anyone with the Turso token can read all tables; keep it only in Vercel's environment variables, and rotate it (`turso db tokens invalidate tlc`, then update all three projects) if it ever leaks.
 - **A pass can be shown by someone else.** The scanner shows the holder's name; if that matters on the day, ask for a name or ID at the gate.
@@ -179,7 +197,7 @@ Each table has one owner repo; the admin keeps **copies** of the other two schem
 | `admin_users`, `admin_sessions` | `tlc_admin` → `src/db/admin-schema.ts` | (it is the owner) |
 | `rate_limits` | none: created at runtime | `src/db/rate-limits.ts` (identical in all three) |
 
-`src/lib/protection.ts` and `src/db/rate-limits.ts` are identical across the three repos.
+`src/lib/protection.ts` and `src/db/rate-limits.ts` are identical across the three repos. `src/lib/privacy.ts`, `src/lib/log.ts`, `src/components/site-footer.tsx` and `src/app/privacy/page.tsx` are identical in registration and orientation. `DATA_RETENTION_UNTIL`'s default is also in `admin/src/lib/retention.ts`: change both together.
 
 When a schema changes:
 
@@ -193,4 +211,9 @@ git add -A && git commit -m "schema: …" && git push   # the production deploy 
 cd ../admin && git commit -am "schema: sync" && git push
 ```
 
-Deploy order for a schema change: the owner repo's production deploy migrates the database before it builds; deploy the admin copy after. Example: for the orientation confirmation step (`0001_confirm_attendance.sql`), push **tlc_orientation first** (its deploy adds `confirmed_at` / `confirmed_by` and marks existing attendees as confirmed), then **tlc_admin**. If the admin went live first, its orientation pages would fail until the orientation deploy finished. Locally you can keep using `npm run db:push`; it only touches the repo's own table.
+Deploy order for a schema change: the owner repo's production deploy migrates the database before it builds; deploy the admin copy after. Example: for the orientation confirmation step (`0001_confirm_attendance.sql`), push **tlc_orientation first** (its deploy adds `confirmed_at` / `confirmed_by` and marks existing attendees as confirmed), then **tlc_admin**. If the admin went live first, its orientation pages would fail until the orientation deploy finished.
+
+**Privacy change (Dec 2026):**
+- **What the migrations add:** `registration/drizzle/0001_privacy_consent.sql` and `orientation/drizzle/0002_privacy_consent.sql` add the consent columns, plus the under-18 and guardian columns on registrations. The registration migration also marks earlier *Below 16* registrations as under-18.
+- **Before pushing:** set `PRIVACY_CONTACT_EMAIL` in both Vercel projects, or their production builds fail.
+- **Deploy order:** push **tlc_user** and **tlc_orientation** first (in either order), then **tlc_admin**, whose pages read the new columns. Locally you can keep using `npm run db:push`; it only touches the repo's own table.

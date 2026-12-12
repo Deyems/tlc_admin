@@ -5,6 +5,8 @@ import { requireAdmin } from "@/lib/auth";
 import { getRegistration } from "@/lib/queries";
 import { DeleteButton } from "./delete-button";
 
+const shortFmt = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" });
+
 const dateFmt = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "full",
   timeStyle: "short",
@@ -96,6 +98,33 @@ export default async function RegistrationDetail({ params }: PageProps<"/registr
               value={`${r.supportCurrency ?? ""} ${r.supportAmount ? Number(r.supportAmount).toLocaleString("en") : ""}`.trim()}
             />
           )}
+        </Section>
+
+        <Section title="Consent & privacy">
+          <Item
+            label="Privacy notice"
+            value={
+              r.consentedAt
+                ? `Agreed ${shortFmt.format(r.consentedAt)}${r.privacyNoticeVersion ? ` (version ${r.privacyNoticeVersion})` : ""}`
+                : "No record: registered before the privacy notice"
+            }
+          />
+          <Item label="TKP updates" value={r.moreInfoTkp ? "Opted in" : "Not opted in: don't send TKP news"} />
+          {r.isMinor && (
+            <>
+              <Item label="Under 18" value="Yes: a parent or guardian must agree" />
+              <Item label="Parent / guardian" value={[r.guardianName, r.guardianPhone].filter(Boolean).join(" · ")} />
+              <Item
+                label="Guardian agreed"
+                value={r.guardianConsentedAt ? shortFmt.format(r.guardianConsentedAt) : "No record: contact their parent or guardian before they take part"}
+              />
+            </>
+          )}
+          <div className="px-4 py-2.5 text-sm">
+            <Link href={`/privacy?email=${encodeURIComponent(r.email)}`} className="text-muted underline decoration-line underline-offset-2 hover:text-fg">
+              Privacy request for this person (copy or delete everything)
+            </Link>
+          </div>
         </Section>
 
         <Section title="Additional information">
