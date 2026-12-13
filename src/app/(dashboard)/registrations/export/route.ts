@@ -18,7 +18,7 @@ const COLUMNS = [
   ["vehicleAvailable", "Vehicle available"],
   ["counsellor", "Counsellor"],
   ["followUp", "Follow-up"],
-  ["moreInfoTkp", "Wants TKP info"],
+  ["moreInfoTkp", "Wants TKP updates (opted in)"],
   ["financialSupport", "Financial support"],
   ["supportCurrency", "Currency"],
   ["supportAmount", "Amount"],
@@ -31,6 +31,12 @@ const COLUMNS = [
   ["contactAddress", "Contact address"],
   ["church", "Church"],
   ["additionalInfo", "Additional info"],
+  ["consentedAt", "Agreed to privacy notice (UTC)"],
+  ["privacyNoticeVersion", "Privacy notice version"],
+  ["isMinor", "Under 18"],
+  ["guardianName", "Parent / guardian"],
+  ["guardianPhone", "Parent / guardian phone"],
+  ["guardianConsentedAt", "Parent / guardian agreed (UTC)"],
 ] as const;
 
 function cell(v: unknown): string {
@@ -42,7 +48,8 @@ function cell(v: unknown): string {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await getAdmin())) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const admin = await getAdmin();
+  if (!admin) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const sp = request.nextUrl.searchParams;
   const pick = (k: string) => sp.get(k) || undefined;
@@ -57,6 +64,8 @@ export async function GET(request: NextRequest) {
   };
 
   const rows = await exportRegistrations(filters);
+  // Exports are copies of personal data leaving the system: keep a trail of who took them.
+  console.info(`[audit] ${admin.sub} exported ${rows.length} registration(s) to CSV`);
   const lines = [
     COLUMNS.map(([, h]) => cell(h)).join(","),
     ...rows.map((row) => COLUMNS.map(([k]) => cell(row[k])).join(",")),

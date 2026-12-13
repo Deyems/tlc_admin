@@ -51,6 +51,18 @@ export const registrations = sqliteTable(
     contactAddress: text("contact_address").notNull(),
     church: text("church").notNull(),
     additionalInfo: text("additional_info"),
+
+    // Data protection (NDPA 2023). Rows from before the privacy notice have null consent fields.
+    /** When the person ticked the consent box (privacy notice, faith answers, storage abroad). */
+    consentedAt: integer("consented_at", { mode: "timestamp_ms" }),
+    /** Which version of the privacy notice they agreed to (PRIVACY_NOTICE_VERSION). */
+    privacyNoticeVersion: text("privacy_notice_version"),
+    /** Under 18 when registering: a parent or guardian must agree. */
+    isMinor: flag("is_minor"),
+    guardianName: text("guardian_name"),
+    guardianPhone: text("guardian_phone"),
+    /** When the parent/guardian agreement box was ticked (minors only). */
+    guardianConsentedAt: integer("guardian_consented_at", { mode: "timestamp_ms" }),
   },
   (t) => [
     index("registrations_created_at_idx").on(t.createdAt),

@@ -7,7 +7,7 @@ Private dashboard for the TLC team: analytics on registrations, a searchable lis
 
 This repo owns two tables of its own: `admin_users` (accounts added on the Team page) and `admin_sessions` (one row per signed-in browser).
 
-What each app does, the user flows and a test checklist are in [PRODUCT.md](PRODUCT.md).
+What each app does, the user flows and a test checklist are in [PRODUCT.md](PRODUCT.md). Privacy, consent, people's data requests and retention (Nigeria Data Protection Act 2023) are in [DATA-PROTECTION.md](DATA-PROTECTION.md).
 
 - Framework: Next.js 16 (App Router), React 19, Tailwind CSS 4 (light and dark themes follow the OS setting)
 - Data: SQLite via Drizzle ORM and `@libsql/client`: `../tlc.db` locally, Turso in production
@@ -27,14 +27,15 @@ What each app does, the user flows and a test checklist are in [PRODUCT.md](PROD
 | `/account` | **Your account** (admins). Every browser you're signed in on (up to 7), when each signed in and when it ends, with **Sign out** per browser and **Sign out all other browsers**. Team accounts can **change their password** here (this signs out their other browsers); owners are told their password lives in `ADMIN_USERS`. |
 | `/team` | **Team** (owners only). **Add an account**: name, email, role (Admin or Scanner) and a password (type one or press **Generate**); the sign-in details are shown once with **Copy details**, to pass on privately. A table of every account: owner / admin / scanner, who added it, last sign-in, signed-in browsers (n / 7). **Reset password** (signs them out everywhere and shows the new details once), **Sign out everywhere**, **Remove** (signs them out at once). Accounts set in Vercel are listed read-only. |
 | `/` Overview | Six KPI tiles: registrations (with change vs the previous period, or count in the last 7 days), going on outreach, vehicles offered, counsellors, follow-up volunteers, financial pledges (each with % of registrants). **Registrations per day** line chart (West Africa Time, zero-filled days, hover crosshair and tooltip, "View as table"). **Pledged support** totals per currency, plus the number of centres and countries represented. **Top centres** (top 12) and **Countries** (top 10) bar lists. **Age bracket** (in age order), **Package**, **Gender**, **Born again**. Filters: period (7 days / 30 days / all time), centre, country. Export CSV for the current centre/country filter. |
-| `/registrations` | Table of registrations, newest first, 25 per page: name, email and phone, centre and country, package, reference, registration time. **Search** across name, email, phone and reference. **Filters**: centre, country, package, gender, age bracket, involvement (outreach, vehicle, counsellor, follow-up, TKP info, pledge). Selects apply immediately. Each row opens the detail page. "Export filtered / all to CSV". |
-| `/registrations/[id]` | Everything one person submitted, grouped as Personal, Centre & location, Involvement (✓/✗ list + pledge amount) and Additional information. Buttons: **Email** (`mailto:`), **Call** (`tel:`), **Delete**. Delete asks for confirmation, then frees the email to register again; it is logged as `[audit] <admin> deleted registration <id>`. |
-| `/registrations/export` | Downloads a UTF-8 CSV (Excel-friendly BOM) of every column, honouring the same filters as the list. Cells starting with `= + - @` are prefixed with `'` so spreadsheet apps cannot run them as formulas. |
+| `/registrations` | Table of registrations, newest first, 25 per page: name, email and phone, centre and country, package, reference, registration time. **Search** across name, email, phone and reference. **Filters**: centre, country, package, gender, age bracket, involvement (outreach, vehicle, counsellor, follow-up, TKP updates, pledge). Selects apply immediately. Each row opens the detail page. "Export filtered / all to CSV". |
+| `/registrations/[id]` | Everything one person submitted, grouped as Personal, Centre & location, Involvement (✓/✗ list + pledge amount), **Consent & privacy** (when they agreed and to which notice version, TKP-updates opt-in, under-18 + guardian, link to their privacy request) and Additional information. Buttons: **Email** (`mailto:`), **Call** (`tel:`), **Delete**. Delete asks for confirmation, then frees the email to register again; it is logged as `[audit] <admin> deleted registration <id>`. |
+| `/registrations/export` | Downloads a UTF-8 CSV (Excel-friendly BOM) of every column (including consent time, notice version, under 18 and the guardian), honouring the same filters as the list. Each export is logged as `[audit] <admin> exported N registration(s)`. Cells starting with `= + - @` are prefixed with `'` so spreadsheet apps cannot run them as formulas. |
 | `/orientation` | Everyone who filled in the orientation form. Tiles: **awaiting confirmation**, **confirmed at orientation** (have a QR pass: the "expected on outreach day" number), accredited (% of confirmed), chose a unit. Bar lists: preferred unit (confirmed), forms submitted by day, accreditation by hour. Table with a **status** column, **search** (name, email, phone digits, pass code) and filters (unit, status: awaiting / confirmed / accredited, day), 25 per page, "Export filtered / all to CSV". Buttons: **Confirm attendance** (with the number waiting) and Open scanner. |
 | `/orientation/confirm` | **Confirm attendance** (admins only): the queue used at the orientation venue. Everyone waiting, newest first, re-read every 5 seconds; search by name, email or phone; **Confirm** marks the person as physically present (`confirmed_at`, `confirmed_by`), which makes their QR pass appear on their phone. **Recently confirmed** lists the last 8 with **Undo** (not possible once accredited). |
 | `/orientation/[id]` | One attendee: contact details, unit, pass code (once confirmed), **Status** (awaiting confirmation, or confirmed with time and admin; then accreditation time and who did it). **Confirm attendance** while waiting; **Accredit now** / **Undo confirmation** once confirmed; **Undo accreditation**; **Delete** (frees the email and voids the QR). Shows their **TLC 2026 registration** (reference, centre, package) if the same email registered, linking to it. |
-| `/orientation/export` | CSV of attendees with the same filters (same formula-injection protection), including *Confirmed at* / *Confirmed by*. The pass code is left blank for anyone not yet confirmed. |
+| `/orientation/export` | CSV of attendees with the same filters (same formula-injection protection), including *Confirmed at* / *Confirmed by* and *Agreed to privacy notice*; logged as an `[audit]` line with the row count. The pass code is left blank for anyone not yet confirmed. |
 | `/accredit` | **Outreach-day scanner.** Phone camera → QR → accredited in one step, with a green / amber / red result, a beep and vibration. The same pass held in view isn't counted twice; a repeat scan later shows "Already accredited at 08:42 by …". **Undo** on each success. Passes never confirmed at orientation are refused with a red **"Not confirmed at orientation"**, and show as *Not confirmed* (no Accredit button) in search. **Enter pass code** (forgives case, missing dashes, O/0 and I/L/1) and **No QR? Search** by name, phone or email for people without their pass. Live "accredited so far" counter. Available to admins and scanner accounts. |
+| `/privacy` | **Privacy** (admins). **Requests:** find everything held for an email (registration and attendance, consent and under-18 status); **Download (JSON)** for access and portability (`/privacy/export`, without the pass-link secret); **Delete all their data** for erasure or withdrawn consent. **Retention:** the deletion date (`DATA_RETENTION_UNTIL`), days left, counts, records with no consent record, under-18s with no guardian agreement. **After the date (owners only):** typing `DELETE TLC 2026 DATA` deletes every registration and attendee; the Overview shows owners a reminder. Each action is an `[audit]` line that names no data subject. |
 
 ### Charts
 
@@ -71,6 +72,22 @@ The charts are written by hand (SVG and HTML, no chart library) to a fixed spec:
 - Server actions get Next.js's built-in Origin/Host check against cross-site requests.
 - Every page is rendered per request (nothing is cached at the CDN).
 - **Headers** (`next.config.ts`): HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` (camera allowed for this site only, for the scanner), a CSP blocking framing, `<base>` and plugins, and `X-Robots-Tag: noindex, nofollow` (plus the `robots` meta tag).
+
+Privacy tested in Chrome against copies of all three apps on a migrated copy of the database (36 + 5 checks):
+- **Public sites:** `/privacy` on both sites shows the contact, deletion date, version and NDPC link, with footer links.
+- **Registration:**
+  - *16 – 21* asks "under 18?", and the guardian name and phone are then required;
+  - submitting without the boxes shows both errors, and the guardian box is still required after the person's own;
+  - the database row has `is_minor`, the guardian, both consent times and the notice version;
+  - adults get one box and no guardian data.
+- **Orientation:** the form is refused without consent; consent is stored; a pre-notice attendee who resubmits gets consent recorded.
+- **Admin:**
+  - the nav has Privacy; a search in capitals finds the person with consent and guardian status;
+  - the JSON export has no `token` and is refused when signed out;
+  - the detail pages and both CSVs carry the consent columns;
+  - "Delete all their data" removes the rows.
+- **Retention:** with `DATA_RETENTION_UNTIL=2020-01-01`, owners see the banner, a wrong phrase deletes nothing, and the right phrase deletes all 435 rows.
+- **Logs:** a forced unique-constraint error is logged without the email.
 
 Orientation & accreditation tested in Chrome with a fake camera feed showing a real pass QR: scanning accredits through both decoders (`BarcodeDetector` and the `jsqr` fallback); holding the QR in view doesn't double-count; manual codes typed as `tlco4wtpqnh` resolve; repeats show "Already accredited" with time and admin; unknown codes show "Pass not found"; search, undo and the counter work. A scanner account lands on `/accredit`, has only that link, and is redirected there from `/`, `/registrations`, `/orientation` and the CSV routes.
 
@@ -115,6 +132,10 @@ src/
         confirm/page.tsx           Confirm attendance queue (admins)
         confirm/confirm-row.tsx, confirm/actions.ts, confirm/refresh.tsx   Confirm / Undo buttons, actions, 5-second refresh
         export/route.ts            CSV download
+      privacy/
+        page.tsx                   Privacy: requests by email, retention, end-of-retention delete
+        privacy-forms.tsx, actions.ts   delete-person button, typed-phrase purge form, server actions
+        export/route.ts            JSON copy of one person's data
       accredit/
         page.tsx                   outreach-day scanner (admins and scanners)
         scanner.tsx                camera + QR decoding, result panel, manual code, search
@@ -141,6 +162,8 @@ vercel.json                        pins functions to London (lhr1)
     protection.ts                  client IP, rate limiter, BotID check (identical in all three repos)
     queries.ts                     dashboard aggregates, list/search/export, delete
     orientation-queries.ts         orientation stats, list/search/export, confirm / undo confirmation, atomic accreditation (confirmed passes only)
+    privacy-queries.ts             find / export / delete one person's data by email; counts; delete everything
+    retention.ts                   DATA_RETENTION_UNTIL (default 2027-06-30) and the purge phrase
 ```
 
 ---
@@ -166,6 +189,7 @@ To try the scanner on a phone during development, the camera needs HTTPS: deploy
 | `ADMIN_USERS` | yes | **Owners**: `email:scrypt:<salt>:<hash>` entries, comma-separated. Create each hash with `npm run hash-password` (prompts for the password and doesn't echo it). Add everyone else on the Team page. |
 | `SESSION_SECRET` | yes | ≥ 32 random characters (`openssl rand -base64 48`). Changing it signs everyone out. |
 | `SCANNER_USERS` | no | Outreach-day volunteer accounts, same `email:scrypt:…` format; they can only use `/accredit`. |
+| `DATA_RETENTION_UNTIL` | no | `YYYY-MM-DD` (default `2027-06-30`): after it, owners can delete all TLC 2026 data on `/privacy`. Use the same value as the public sites, whose privacy notice promises it. |
 
 ### Schema
 
@@ -173,7 +197,7 @@ To try the scanner on a phone during development, the camera needs HTTPS: deploy
 
 ## Deploying
 
-See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same Turso `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` as the other two projects, hashed `ADMIN_USERS` for the owners and a fresh `SESSION_SECRET`; the first production deploy creates the admin tables, then owners add everyone else on the Team page, and put it on a domain you don't advertise.
+See [DEPLOYMENT.md](DEPLOYMENT.md). In short: import this repo (`tlc_admin`) as its own Vercel project, give it the same Turso `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` as the other two projects, hashed `ADMIN_USERS` for the owners and a fresh `SESSION_SECRET` (and `DATA_RETENTION_UNTIL` if not the default); deploy it **after** tlc_user and tlc_orientation when their schemas change; the first production deploy creates the admin tables, then owners add everyone else on the Team page, and put it on a domain you don't advertise.
 
 ## Notes for Next.js 16.5
 

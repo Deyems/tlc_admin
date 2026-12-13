@@ -1,6 +1,6 @@
 # TLC 2026 — Product guide, user flows & test checklist
 
-_This file is identical in `tlc_user` (registration), `tlc_orientation` (orientation) and `tlc_admin` (admin). Edit all three if you change it. How to deploy is in [DEPLOYMENT.md](DEPLOYMENT.md); how each app is built is in its README._
+_This file is identical in `tlc_user` (registration), `tlc_orientation` (orientation) and `tlc_admin` (admin). Edit all three if you change it. How to deploy is in [DEPLOYMENT.md](DEPLOYMENT.md); privacy, consent and data retention (Nigeria Data Protection Act 2023) are in [DATA-PROTECTION.md](DATA-PROTECTION.md); how each app is built is in its README._
 
 **Contents**
 1. [The TLC journey](#1-the-tlc-journey)
@@ -25,6 +25,8 @@ How TLC worked by hand, and which app now handles each stage:
 | 3. Attend orientation | People who come are recorded; they count as "99% going", so plans can be made for them and their axis. | **Orientation site** (`orientation/`) + **Admin → Confirm attendance**: attendees fill in the form on their phones; an orientation staff member (admin) confirms each person is physically there, and only then does the **QR pass** appear (the stakeholders' "Option A"). |
 | 4. Outreach day | Participants are accredited, then go to their axis to preach. | **Admin → Accreditation** (`admin/`): volunteers scan each QR pass; each pass is accepted once. |
 | Throughout | Spreadsheets. | **Admin dashboard**: analytics, search, each person's details, CSV exports. |
+| Throughout | — | **Privacy** (NDPA 2023): a privacy notice on both public sites, recorded consent on both forms, a parent/guardian's agreement for under-18s, and the admin's **Privacy** page for people's requests and deleting everything after the retention date. See [DATA-PROTECTION.md](DATA-PROTECTION.md). |
+| After TLC | — | **Admin → Privacy**: an owner deletes all registrations and attendees after `DATA_RETENTION_UNTIL` (default 30 June 2027). |
 
 ```
  Registration site      Orientation site          Admin (Confirm)           Admin (Accreditation)
@@ -40,9 +42,9 @@ How TLC worked by hand, and which app now handles each stage:
 
 | Folder | Repository | Who uses it | Local URL | What it does |
 |---|---|---|---|---|
-| `registration/` | [`tlc_user`](https://github.com/Deyems/tlc_user) | The public | http://localhost:3000 | Landing page and a 4-step registration form: personal details, faith and how they will serve, centre and location, then review. One registration per email. Issues a reference such as `TLC26-7XC25V`. |
-| `orientation/` | [`tlc_orientation`](https://github.com/Deyems/tlc_orientation) | People at orientation | http://localhost:3002 | One short form (name, phone, email, optional unit). After it, a "Waiting for confirmation" screen; once staff confirm the person in the admin, the same page turns into their **QR pass**. Lost passes are recovered with email + phone. |
-| `admin/` | [`tlc_admin`](https://github.com/Deyems/tlc_admin) | TLC team (admins), outreach-day volunteers (scanners) | http://localhost:3001 | Sign-in, an overview dashboard, the registration list and detail pages, the orientation list, stats and detail pages, the **Confirm attendance** queue for orientation staff, CSV exports, the **QR accreditation scanner**, and Team / Account pages. |
+| `registration/` | [`tlc_user`](https://github.com/Deyems/tlc_user) | The public | http://localhost:3000 | Landing page and a 4-step registration form: personal details (with a parent/guardian for under-18s), faith and how they will serve, centre and location, then review and **consent**. One registration per email. Issues a reference such as `TLC26-7XC25V`. Privacy notice at `/privacy`. |
+| `orientation/` | [`tlc_orientation`](https://github.com/Deyems/tlc_orientation) | People at orientation | http://localhost:3002 | One short form (name, phone, email, optional unit, **consent**). After it, a "Waiting for confirmation" screen; once staff confirm the person in the admin, the same page turns into their **QR pass**. Lost passes are recovered with email + phone. Privacy notice at `/privacy`. |
+| `admin/` | [`tlc_admin`](https://github.com/Deyems/tlc_admin) | TLC team (admins), outreach-day volunteers (scanners) | http://localhost:3001 | Sign-in, an overview dashboard, the registration list and detail pages, the orientation list, stats and detail pages, the **Confirm attendance** queue for orientation staff, CSV exports, the **QR accreditation scanner**, the **Privacy** page (people's data requests, retention), and Team / Account pages. |
 
 All three are Next.js 16 apps, deployed as three separate Vercel projects on the free tier. They share **one SQLite database**: `tlc.db` in the workspace folder locally, and Turso in production.
 
@@ -52,9 +54,12 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
 
 | Table | Written by | Read by | One row = |
 |---|---|---|---|
-| `registrations` | registration site | admin | one registered person (unique email) |
-| `participants` | orientation site; admin (confirmation, accreditation) | admin; orientation (pass page) | one person who filled in the orientation form (unique email); `confirmed_at` set = staff confirmed they were there |
-| `rate_limits` | all three | all three | an abuse-protection counter |
+| `registrations` | registration site; admin (deletes) | admin | one registered person (unique email); `consented_at` + `privacy_notice_version` = when they agreed to which privacy notice; `is_minor` + guardian fields for under-18s |
+| `participants` | orientation site; admin (confirmation, accreditation, deletes) | admin; orientation (pass page) | one person who filled in the orientation form (unique email); `confirmed_at` set = staff confirmed they were there; `consented_at` + `privacy_notice_version` as above |
+| `admin_users`, `admin_sessions` | admin | admin | a team account (admin or scanner) / one signed-in browser |
+| `rate_limits` | all three | all three | an abuse-protection counter (hashed, deleted after about a day) |
+
+- **Consent records:** rows created before the privacy notice (12 Dec 2026) have no `consented_at`. The admin shows them as *"No record: submitted before the privacy notice"*. The full list of personal data, why it's held and for how long is in [DATA-PROTECTION.md §2](DATA-PROTECTION.md#2-what-personal-data-tlc-holds).
 
 - **The link between the two is the email address.**
   - The admin's attendee page shows the matching registration, if the same email was used.
@@ -76,25 +81,31 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
 1. Open `/`. The landing page shows the closing date, the three packages (Macro, Midi, Mini) and "How registration works". Press **Register now**.
 2. **Step 1 – About you:** title, full name ★ (first and last name), email ★, phone ★, gender ★, age bracket ★ and profession.
    - When you leave the email field, it is checked. A ✓ means the email is free; *"This email is already registered for TLC 2026."* means it is taken.
-3. **Step 2 – Faith & service:** born again ★ ("When?" appears only for Yes), then any of six involvement options:
-   - going on the outreach, offering a vehicle, counselling, follow-up, TKP updates;
+   - **Under 18:** choosing *16 – 21* asks **"Are you under 18?"** ★. *Below 16*, or *Yes*, shows a **Parent or guardian** box: their full name ★ and phone ★ (*"Because you're under 18, a parent or guardian must agree to this registration. We may call them to confirm."*).
+3. **Step 2 – Faith & service:** born again ★ (*Yes*, *No*, *Not sure* or **Prefer not to say**; "When?" appears only for Yes), then any of six involvement options:
+   - going on the outreach, offering a vehicle, counselling, follow-up, TKP updates (the **only** way someone agrees to receive TKP news);
    - financial support, which asks for a currency ★ and an amount ★.
 4. **Step 3 – Centre & location:**
    - Package ★.
    - TLC centre ★: a searchable list. Choosing *"My center not found"* asks you to name your centre.
    - City ★, state/region ★, country ★ (searchable), contact address ★, church ★ and additional information.
-5. **Step 4 – Review:** every answer, with **Edit** for each section, and a confirmation checkbox ★. Press **Submit registration**.
+5. **Step 4 – Review:** every answer, with **Edit** for each section, then the agreement boxes. Neither is ticked to begin with.
+   - **Consent ★:** *"I confirm these details are correct, and I agree to The Kingdom Projects using them, including my answers about my faith, to organise TLC 2026 and storing them with its providers outside Nigeria, as explained in the privacy notice. If I'm registering someone else, they have agreed to this."* The **privacy notice** link opens in a new tab.
+   - **Under-18s also ★:** *"I am the parent or guardian named above (or they have given permission), and I agree…"*.
+   - Press **Submit registration**. Missing boxes show *"Please tick this box to agree and continue"* / *"A parent or guardian must agree before someone under 18 can register"*.
 6. **Success:** *"You're registered, <name>!"* with the reference, plus **Copy**, **Register someone else** and **Back to home**.
 
 **Rules people will notice:**
 - **When errors appear:** only on **Continue**, not when you leave a field. Once shown, an error clears as soon as you fix it.
-- **Draft saving:** answers are saved on the device as you type. Reloading restores them (*"We restored the answers you started earlier on this device."*, with **Start over**). The draft expires after 12 hours and is deleted on submit.
+- **Draft saving:** answers are saved on the device as you type. Reloading restores them (*"We restored the answers you started earlier on this device."*, with **Start over**). The draft expires after 12 hours and is deleted on submit. The agreement boxes are never saved: they must be ticked again.
+- **What is stored with the registration:** when the boxes were ticked and the privacy-notice version (`2026-12-12`), plus `is_minor` and the guardian's details for under-18s.
 - **Deadline:** after `REGISTRATION_CLOSES_AT` (default 18 Dec 2026, 23:59 WAT), `/register` shows *"Registration has closed"* and submissions are refused.
 
 ### 4.2 Mark orientation attendance (orientation site)
 
 1. At the venue, open the orientation site on your phone (share its link or a QR poster of it).
 2. Fill in full name ★, phone ★ and email ★. Optionally pick a **unit**: Welfare, Children, Medical, Prayer, Counselling or *No preference*. If the team set a **venue code**, enter it ★.
+   - Tick the **consent** box ★ (unticked to begin with): *"I agree to The Kingdom Projects using these details to confirm my attendance, issue my QR pass and accredit me on outreach day, and storing them with its providers outside Nigeria, as explained in the privacy notice. If I'm under 18, my parent or guardian has agreed too."*
 3. Press **Mark my attendance**. You land on a **waiting screen**:
    - the banner *"Thanks, <name>! Your details are in."*;
    - your name and unit, and **Waiting for confirmation**: *"Show this screen to an orientation staff member…"*;
@@ -110,6 +121,7 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
 - **Submitting again** with the same email **and** the same phone (in any format: `0803…` = `+234 803…`) reopens your original page, with *"Welcome back"*: the pass if you're confirmed, or *"…You're still waiting for a staff member to confirm you"*.
 - **Closing the waiting screen** is fine: **Find my pass** (or submitting again) brings it back.
 - **Same email, different phone:** refused, with *"This email has already been used to mark attendance with a different phone number…"*.
+- **Someone who marked attendance before the privacy notice existed** and submits again (ticking the box) gets their consent recorded.
 
 ### 4.3 Find my pass (orientation site)
 
@@ -121,7 +133,19 @@ All three are Next.js 16 apps, deployed as three separate Vercel projects on the
 
 Show the QR pass (image, link or screenshot) at the accreditation point. If the QR won't scan, read out the **pass code**. If you've lost everything, the volunteer can find you by name or phone. After accreditation, your pass page shows *"Accredited <time>"*.
 
-### 4.5 Every public action at a glance
+### 4.5 Privacy notice (both public sites)
+
+- `/privacy`, linked from every page's footer and from the consent text on both forms. One notice covers registration, orientation and accreditation.
+- **What it says:**
+  - who TKP is and the privacy contact (`PRIVACY_CONTACT_EMAIL`);
+  - what is collected, why and on what basis (consent; explicit consent for faith answers);
+  - children, who can see the data, and that it is stored outside Nigeria;
+  - the deletion date (`DATA_RETENTION_UNTIL`);
+  - people's rights, how to complain to the NDPC, and security;
+  - the notice's version and date.
+- Wording, settings and how to change it: [DATA-PROTECTION.md](DATA-PROTECTION.md#7-changing-the-privacy-notice).
+
+### 4.6 Every public action at a glance
 
 | # | Action | Where | What happens |
 |---|---|---|---|
@@ -136,6 +160,9 @@ Show the QR pass (image, link or screenshot) at the accreditation point. If the 
 | P8a | Wait for confirmation | Waiting screen, shown to staff | Turns into the QR pass on its own after **Confirm** |
 | P9 | Re-open own pass | Orientation `/` again (same email + phone) or `/find` | The same pass (or waiting screen), not a new one |
 | P10 | Save the pass | Pass page → Save pass image / Save link | PNG pass card / shareable link |
+| P11 | Read the privacy notice | Footer, or the link in either form's consent text | `/privacy` (opens in a new tab from the forms) |
+| P12 | Register someone under 18 | Step 1: *Below 16*, or *16 – 21* → under 18 = Yes | Guardian name + phone, and a second agreement box in step 4 |
+| P13 | Agree to the privacy notice | Registration step 4 / orientation form | Required; time and notice version stored with the record |
 
 ---
 
@@ -145,8 +172,8 @@ Show the QR pass (image, link or screenshot) at the accreditation point. If the 
 
 | Role | Created with | Can do |
 |---|---|---|
-| **Owner** | `ADMIN_USERS` env var in Vercel (hash with `npm run hash-password`) | Everything below, plus the **Team** page (add, reset, remove accounts). Keep to 1–3 trusted people. |
-| **Admin** | An owner, on the **Team** page | Everything below except Team, including **confirming orientation attendance** |
+| **Owner** | `ADMIN_USERS` env var in Vercel (hash with `npm run hash-password`) | Everything below, plus the **Team** page (add, reset, remove accounts) and the **end-of-retention deletion** on the Privacy page. Keep to 1–3 trusted people. |
+| **Admin** | An owner, on the **Team** page | Everything below except Team and the end-of-retention deletion, including **confirming orientation attendance** and **privacy requests** (copy or delete one person's data) |
 | **Scanner** (outreach-day volunteer) | An owner, on the **Team** page (or `SCANNER_USERS` env var) | **Only** the Accreditation page. Sees name, unit and pass code; never emails, phones or registration data. Can't confirm orientation attendance. |
 
 There is no sign-up page. Owners are set in Vercel; everyone else is added by an owner in the app, with no redeploy and no fixed limit (20+ accounts is fine). Passwords are only ever stored as scrypt hashes.
@@ -173,24 +200,30 @@ There is no sign-up page. Owners are set in Vercel; everyone else is added by an
   - top centres and countries;
   - age bracket, package, gender and born again.
 - **Filters:** period (7 days / 30 days / all time), centre and country. **Export CSV** downloads the filtered registrations.
+- **Owners only, after the retention date:** a banner pointing to **Privacy** to delete TLC 2026 data.
 
 ### 5.4 Registrations (`/registrations`)
 
 - The table is newest first, 25 per page.
 - **Search** across name, email, phone and reference.
 - **Filters:** centre, country, package, gender, age and involvement.
-- **Export filtered / all to CSV.**
+- **Export filtered / all to CSV.** The CSV includes *Agreed to privacy notice (UTC)*, the notice version, *Under 18* and the parent/guardian columns. Each export is written to the logs as an `[audit]` line with the row count.
 - **Click a row** to see everything the person submitted, with **Email**, **Call** and **Delete**.
   - Delete asks for confirmation. Afterwards that email can register again.
+  - **Consent & privacy** section:
+    - when they agreed and to which notice version (or *"No record: registered before the privacy notice"*);
+    - whether they opted in to TKP updates;
+    - for under-18s, the parent/guardian and when they agreed;
+    - a link to this person's **privacy request** on the Privacy page.
 
 ### 5.5 Orientation (`/orientation`) — the "expected on outreach day" list
 
 - **Tiles:** awaiting confirmation (and how many submitted the form), confirmed at orientation (= have a QR pass, expected on outreach day), accredited (% of confirmed), chose a unit.
 - **Charts:** preferred unit (confirmed attendees), forms submitted by day, accreditation by hour.
 - **Buttons:** **Confirm attendance** (with the number waiting) and **Open scanner**.
-- **Table:** search by name, email, phone or pass code; filters for unit, **status** (awaiting confirmation / confirmed, not yet accredited / accredited) and day; **Export to CSV** (adds *Confirmed at* and *Confirmed by*; no pass code for people still waiting).
+- **Table:** search by name, email, phone or pass code; filters for unit, **status** (awaiting confirmation / confirmed, not yet accredited / accredited) and day; **Export to CSV** (adds *Confirmed at*, *Confirmed by* and *Agreed to privacy notice*; no pass code for people still waiting).
 - **Click a row** to open the attendee's page:
-  - their details, and the pass code once confirmed;
+  - their details, the pass code once confirmed, and when they agreed to the privacy notice (with a link to their **privacy request**);
   - **Status**: awaiting confirmation, or confirmed (when and by whom), then outreach-day accreditation;
   - **Confirm attendance** (while waiting), **Accredit now** and **Undo confirmation** (confirmed, not accredited), **Undo accreditation** (accredited), and **Delete** (their QR stops working and their email is freed);
   - their **TLC 2026 registration** (reference, centre and package, linked), if the same email registered.
@@ -241,7 +274,26 @@ The step that turns a submitted form into a QR pass. Admins only (scanner accoun
    - **Remove**: deletes the account and signs them out at once.
    - Accounts set in Vercel (owners, `SCANNER_USERS`) can only be signed out here; change them in Vercel.
 
-### 5.10 Every admin action at a glance
+### 5.10 Privacy (`/privacy`) — people's data requests and retention
+
+For admins; the end-of-retention deletion is for owners only. The full procedures are in [DATA-PROTECTION.md §5](DATA-PROTECTION.md#5-procedures).
+
+1. **A person asks about their data:**
+   - Search the email they used. You see their registration and/or orientation record, whether and when they agreed to the privacy notice, and their under-18 status.
+   - Check it's really them first (reply to that email or call that phone), and answer within one month.
+   - **Download (JSON)**: every stored field (except the pass-link secret), to send to them. This covers access and portability.
+   - **Delete all their data**: removes the registration and the attendance record (asks first; a QR pass stops working). This covers erasure and withdrawn consent.
+   - **Correct something**: no edit screen yet; delete and ask them to submit again.
+2. **Retention:**
+   - the deletion date (`DATA_RETENTION_UNTIL`, default 30 June 2027) and the days left;
+   - counts of registrations, attendees and records with no consent record;
+   - **under-18s with no parent/guardian agreement**, highlighted.
+3. **After the retention date**
+   - Owners see a banner on the Overview.
+   - On this page they type `DELETE TLC 2026 DATA` and press **Delete all registrations and attendees**. Admin accounts are kept; remove them on the Team page.
+   - Before the date, the button isn't offered.
+
+### 5.11 Every admin action at a glance
 
 | # | Action | Where | Role | Result |
 |---|---|---|---|---|
@@ -269,6 +321,10 @@ The step that turns a submitted form into a QR pass. Admins only (scanner accoun
 | A22 | Remove an account | `/team` | owner | Can't sign in; signed out at once |
 | A23 | Confirm someone is at orientation | `/orientation/confirm`, or the attendee page | admin | Their QR pass appears on their phone; audit log line |
 | A24 | Undo a confirmation | Recently confirmed, or the attendee page | admin | Pass stops working until confirmed again (not after accreditation) |
+| A25 | Find everything held for one email | `/privacy`, or "Privacy request" on a person's page | admin | Their registration and attendance, with consent status |
+| A26 | Give someone a copy of their data | `/privacy` → Download (JSON) | admin | JSON file of every stored field; audit log line |
+| A27 | Delete someone's data on request | `/privacy` → Delete all their data | admin | Registration and attendance removed; audit log line (no personal data) |
+| A28 | Delete all TLC 2026 data after the retention date | `/privacy` → typed phrase | owner | Every registration and attendee removed; audit log line |
 
 ---
 
@@ -292,6 +348,10 @@ cd admin        && npm run dev     # http://localhost:3001
 - **Closed registration:** set `REGISTRATION_CLOSES_AT=2020-01-01T00:00:00+01:00` in `registration/.env.local`, then restart.
 - **Venue code:** set `ATTENDANCE_CODE=GRACE26` in `orientation/.env.local`, then restart.
 - **Fresh test emails:** use a new email each time (e.g. `you+test1@gmail.com`), because each email works only once per app.
+- **Privacy settings locally:**
+  - Without `PRIVACY_CONTACT_EMAIL`, the notice says to contact *"the TLC team through your centre coordinator"*. Set `PRIVACY_CONTACT_EMAIL=privacy@example.org` in `registration/.env.local` and `orientation/.env.local` to see the real wording.
+  - To try the end-of-retention deletion, set `DATA_RETENTION_UNTIL=2020-01-01` in `admin/.env.local` and restart. **It really deletes** everything in the database it points at, so only do this on a copy of `tlc.db`.
+- **New columns after pulling:** run `npm run db:migrate` in `registration/` and `orientation/`, which adds the consent and guardian columns to `tlc.db`.
 
 **On Vercel:** the same checks apply. Bot protection (BotID) is active only there.
 
@@ -321,6 +381,11 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | R14 | Half-fill the form, reload the page | Answers restored + "Start over" | ☐ | |
 | R15 | Do the whole flow on a phone | Readable, nothing cut off, keyboard types fit (email/phone) | ☐ | |
 | R16 | Set a past closing date | "Registration has closed" | ☐ | |
+| R17 ★ | Open `/privacy` (footer link) | Notice with TKP as controller, the privacy contact, the deletion date and the version | ☐ | |
+| R18 ★ | Step 4: press Submit without ticking the consent box | "Please tick this box to agree and continue"; the privacy notice link opens in a new tab | ☐ | |
+| R19 ★ | Age *16 – 21* → under 18 = Yes; continue with the guardian fields empty | Guardian name and phone required; step 4 has a second (guardian) box, also required | ☐ | |
+| R20 | Age *Below 16* | Guardian box shown without the "under 18?" question | ☐ | |
+| R21 | Born again = *Prefer not to say* | Accepted; shown on review and in the admin | ☐ | |
 
 ### Orientation site
 
@@ -339,6 +404,8 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | O10 | `/find` with a wrong phone | "We couldn't find a pass…" | ☐ | |
 | O11 | Open `/pass/abc` (made-up link) | "Page not found" | ☐ | |
 | O12 | With `ATTENDANCE_CODE` set: no code / wrong code / right code in lowercase | Required / "That code isn't right" / accepted | ☐ | |
+| O13 ★ | Submit without ticking the consent box | "Please tick this box to agree and continue" | ☐ | |
+| O14 | Open `/privacy` from the footer of the home, waiting or pass page | The same notice as on the registration site | ☐ | |
 
 ### Admin: sign-in and roles
 
@@ -346,7 +413,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 |---|---|---|---|---|
 | A1 ★ | Open the admin signed out | Redirected to sign-in | ☐ | |
 | A2 | Wrong password | "Incorrect email or password." | ☐ | |
-| A3 ★ | Sign in as owner | Overview; sidebar: Overview, Registrations, Orientation, Accreditation, Team, Account; "Owner" under TLC 2026 | ☐ | |
+| A3 ★ | Sign in as owner | Overview; sidebar: Overview, Registrations, Orientation, Confirm attendance, Accreditation, Privacy, Team, Account; "Owner" under TLC 2026 | ☐ | |
 | A4 ★ | Sign in as scanner | Accreditation page; only that link in the sidebar | ☐ | |
 | A5 ★ | As scanner, type `/registrations` or `/orientation` in the address bar | Sent back to Accreditation | ☐ | |
 | A6 | Sign out | Back to sign-in; pages need signing in again | ☐ | |
@@ -395,6 +462,19 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | A19 | Export attendees CSV | Includes confirmed and accredited times and by whom; blank pass code for anyone still waiting | ☐ | |
 | A20 | Delete an attendee, then open their pass link | Pass link → Page not found; email can mark attendance again | ☐ | |
 
+### Admin: privacy
+
+| ID | Steps | Expected | ✓ | Notes |
+|---|---|---|---|---|
+| PR1 ★ | Open your registration from R19 | **Consent & privacy**: agreed time + version 2026-12-12, Under 18, the guardian and when they agreed | ☐ | |
+| PR2 | Open an older (sample) registration | "No record: registered before the privacy notice" | ☐ | |
+| PR3 ★ | Privacy → search an email in CAPITALS | Finds the registration and/or attendance, with consent status | ☐ | |
+| PR4 ★ | Download (JSON) | File with all the person's fields; no `token` | ☐ | |
+| PR5 ★ | Delete all their data (on a test person) | Asks first; "Deleted N record(s)"; searching again finds nothing; their pass link → Page not found | ☐ | |
+| PR6 | Retention box | Shows 30 June 2027 (or `DATA_RETENTION_UNTIL`), days left and counts; no delete button before the date | ☐ | |
+| PR7 | **On a copy of the database only:** `DATA_RETENTION_UNTIL=2020-01-01`, sign in as owner | Overview banner; Privacy offers the typed-phrase delete; wrong phrase refused; right phrase deletes all registrations and attendees | ☐ | |
+| PR8 | Same as PR7 but as a non-owner admin | "Ask an owner…", no delete form | ☐ | |
+
 ### Admin: accreditation (outreach day)
 
 | ID | Steps | Expected | ✓ | Notes |
@@ -419,6 +499,8 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | X2 | 11+ wrong admin passwords quickly | Locked for 15 minutes | ☐ | |
 | X3 | Submit a public form many times rapidly | "Too many attempts…" eventually | ☐ | |
 | X4 | Visit a preview deployment URL | Uses a separate database, not production data | ☐ | |
+| X5 | Production deploy of registration or orientation **without** `PRIVACY_CONTACT_EMAIL` | Build fails with "[migrate] PRIVACY_CONTACT_EMAIL is not set…"; the previous deployment stays live | ☐ | |
+| X6 | Vercel logs after a failed form submission | No names, emails, phones or faith answers in the error line | ☐ | |
 
 ---
 
@@ -431,7 +513,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | Item | App | Why |
 |---|---|---|
 | Deploy the three projects + one Turso database | all | See DEPLOYMENT.md |
-| Privacy notice page + data-retention decision | registration, orientation | Contact and religious data is sensitive under the NDPA 2023 |
+| **Data-protection tasks D1–D14**: privacy inbox (`PRIVACY_CONTACT_EMAIL`), NDPC registration check, DPIA, processor agreements, export rules, team briefing, a message to people who registered before the notice, guardian calls | all (organisation) | NDPA 2023: [DATA-PROTECTION.md §4](DATA-PROTECTION.md#4-what-tkp-must-do-not-code). The app side (notice, consent, under-18s, requests, retention) is built |
 | Real owner accounts (hashed, in `ADMIN_USERS`), then add admins and scanners on the Team page | admin | Local test accounts must not be used in production |
 | Run the [test checklist](#7-test-checklist) on real phones | all | Especially O5 (save pass) and S10 (iPhone + Android scanning) |
 | Give orientation staff admin accounts (Team page) and try the confirm queue on their phones | admin | Every attendee now needs a staff **Confirm** before getting a QR pass |
@@ -447,7 +529,8 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | **Orientation session tracking**: which session/venue each attendee came to | orientation, admin | Different venues and dates; the venue code could identify the session |
 | **Orientation staff role**: an account that can only open Confirm attendance, like scanners can only open Accreditation | admin | Venue volunteers can confirm people without seeing registration data |
 | Confirmation email after registering and after orientation (with the pass link) | registration, orientation | People lose references and passes; email providers like Resend have free tiers |
-| Edit a registration or attendee (fix typos) instead of delete + redo | admin | Common support request |
+| Edit a registration or attendee (fix typos) instead of delete + redo | admin | Common support request, and the NDPA right to correction |
+| "Privacy" email from the app to people who registered before the notice (link to `/privacy`, offer deletion) | admin (+ an email provider) | DATA-PROTECTION.md task D8, today done by hand |
 
 ### Later
 
@@ -457,7 +540,7 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 | Offline-tolerant scanner (queue scans without signal, sync later) | admin | Patchy mobile data at venues |
 | Two-factor sign-in (authenticator app) and "forgot password" by email | admin | Today an owner resets passwords; 2FA protects accounts if a password leaks |
 | Instant QR after Confirm over WebSockets (e.g. Ably's free tier) instead of the 5-second check | orientation, admin | Saves a few seconds per person; adds an outside service and key. Only worth it if the wait bothers staff |
-| Stored audit log (who deleted/accredited what) visible in the admin | admin | Today audit lines go to Vercel logs only |
+| Stored audit log (who deleted/accredited/exported what) and a privacy-request log, visible in the admin | admin | Today audit lines go to Vercel logs only (kept briefly); the request log is a spreadsheet (DATA-PROTECTION.md D10) |
 | Registrant self-service: view or update my registration via an emailed link | registration | Fewer admin edits |
 | Reuse for TLC 2027 (year/edition setting, archive 2026) | all | Avoid rebuilding each year |
 
@@ -471,3 +554,6 @@ Tick each row. Write anything unexpected in **Notes**; that becomes your change 
 - Admin accounts have no 2FA and no self-service "forgot password"; an owner resets it on the Team page (owners change theirs in Vercel).
 - Sessions end after 4 hours, so outreach-day volunteers may need to sign in again during a long day.
 - A QR pass can be shown by someone else; the scanner shows the holder's name so the gate can check.
+- Records from before the privacy notice (12 Dec 2026) have no consent record; TKP should contact those people (DATA-PROTECTION.md D8).
+- A parent/guardian's agreement is recorded, not verified: coordinators call the guardian (DATA-PROTECTION.md D9).
+- Corrections are delete-and-resubmit; there's no "restrict processing" state (deletion is the option offered).

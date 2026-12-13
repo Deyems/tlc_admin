@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleUser, ClipboardCheck, LayoutDashboard, ScanLine, Table2, UserCheck, UsersRound } from "lucide-react";
+import { CircleUser, ClipboardCheck, LayoutDashboard, ScanLine, ShieldCheck, Table2, UserCheck, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Role } from "@/lib/session";
@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/orientation", label: "Orientation", icon: UserCheck, roles: ["admin"] },
   { href: "/orientation/confirm", label: "Confirm attendance", icon: ClipboardCheck, roles: ["admin"] },
   { href: "/accredit", label: "Accreditation", icon: ScanLine, roles: ["admin", "scanner"] },
+  { href: "/privacy", label: "Privacy", icon: ShieldCheck, roles: ["admin"] },
   { href: "/team", label: "Team", icon: UsersRound, roles: ["owner"] },
   { href: "/account", label: "Account", icon: CircleUser, roles: ["admin"] },
 ] as const;
